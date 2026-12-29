@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108">
+<defs>
+ <filter id="bloom" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="3.5"/></filter>
+ <filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="1.25"/></filter>
+ <linearGradient id="ice" x1="0" y1="0" x2="0" y2="1">
+ <stop stop-color="#d7f7ff"/><stop offset=".75" stop-color="#adebff"/><stop offset="1" stop-color="#faffff"/>
+ </linearGradient>
+ <linearGradient id="moon" x1="0" y1="0" x2="0" y2="1">
+ <stop stop-color="#c1f0ff"/><stop offset=".7" stop-color="#75ceff"/><stop offset=".93" stop-color="#f8ffff"/>
+ </linearGradient>
+ <g id="tv" stroke-linecap="round" stroke-linejoin="round">
+ <path d="M45.5 33.2L52.1 41 M62.5 33.2L55.9 41 M32 58V50 Q32 41 41 41 H67 Q76 41 76 50 V58" fill="none" stroke="currentColor" stroke-width="2.45"/>
+ <path d="M43.4 53.5l4.3 4.3 M64.6 53.5l-4.3 4.3" fill="none" stroke="currentColor" stroke-width="2.25"/>
+ <path d="M30.775 57.8 C30.775 81.7 77.225 81.7 77.225 57.8 L74.775 57.8 C74.775 76.3 33.225 76.3 33.225 57.8Z" fill="currentColor"/>
+ </g>
+</defs>
+<use href="#tv" color="#007bff" opacity=".95" filter="url(#bloom)"/>
+<use href="#tv" color="#188bff" opacity=".9" filter="url(#glow)"/>
+<use href="#tv" color="#c6f1ff"/>
+<path d="M30.775 57.8 C30.775 81.7 77.225 81.7 77.225 57.8 L74.775 57.8 C74.775 76.3 33.225 76.3 33.225 57.8Z" fill="url(#moon)"/>
+</svg>
