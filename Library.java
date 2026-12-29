@@ -14,7 +14,9 @@ final class Library extends LinearLayout {
     final LinearLayout list;
     final ScrollView scroll;
     long folder,owner;
-    int page=1, generation;
+    int page=1;
+    volatile int generation;
+    final Covers covers=new Covers();
     String name="";
     static final String API="https://api.bilibili.com";
     Library(Main a){
@@ -61,13 +63,19 @@ final class Library extends LinearLayout {
         if(folder==0)return false;
         folder=0;page=1;load();return true;
     }
-    void cancel(){generation++;}
+    void cancel(){generation++;covers.clear();}
+    @Override protected void onDetachedFromWindow(){
+        cancel();
+        covers.close();
+        super.onDetachedFromWindow();
+    }
     void login(){
         row("登录后，只显示你创建的收藏夹和其中的视频",null);
         row("登录哔哩哔哩  ›",v->app.openPage("登录后点右侧","https://passport.bilibili.com/login",true));
     }
     void load(){
         int token=++generation;
+        covers.clear();
         long fid=folder;
         int pn=page;
         back.setText(fid==0?"‹ 首页":"‹ 收藏夹");
@@ -105,6 +113,79 @@ final class Library extends LinearLayout {
             }
         }).start();
     }
+    void video(JSONObject item,String text,String bv){
+        LinearLayout card=new LinearLayout(app);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        int pad=app.dp(10);
+        card.setPadding(pad,pad,pad,pad);
+        android.graphics.drawable.GradientDrawable body=app.pill(app.night?0xff19293c:0xffffffff);
+        body.setCornerRadius(app.dp(16));
+        card.setBackground(body);
+        card.setOnClickListener(v->app.openPage(text,
+            "https://player.bilibili.com/player.html?bvid="+bv+"&page=1&autoplay=0&danmaku=0",false));
+        FrameLayout frame=new FrameLayout(app);
+        android.graphics.drawable.GradientDrawable base=app.pill(0xff101d31);
+        base.setCornerRadius(app.dp(10));
+        frame.setBackground(base);
+        frame.setClipToOutline(true);
+        ImageView picture=new ImageView(app);
+        picture.setImageResource(R.drawable.moon_tv);
+        picture.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        frame.addView(picture);
+        int seconds=item.optInt("duration");
+        if(seconds>0){
+            TextView duration=new TextView(app);
+            duration.setText(Covers.duration(seconds));
+            duration.setTextColor(0xffffffff);
+            duration.setTextSize(11);
+            duration.setBackground(app.pill(0xc0000000));
+            duration.setPadding(app.dp(5),app.dp(1),app.dp(5),app.dp(1));
+            FrameLayout.LayoutParams label=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END);
+            label.bottomMargin=label.rightMargin=app.dp(4);
+            frame.addView(duration,label);
+        }
+        int width=app.dp(128);
+        card.addView(frame,width,width*9/16);
+        card.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            int w=Math.min(app.dp(168),Math.round((r-l)*.39f));
+            ViewGroup.LayoutParams lp=frame.getLayoutParams();
+            if(w!=lp.width){lp.width=w;lp.height=w*9/16;frame.setLayoutParams(lp);}
+        });
+        LinearLayout copy=new LinearLayout(app);
+        copy.setOrientation(VERTICAL);
+        copy.setPadding(app.dp(12),0,0,0);
+        TextView heading=new TextView(app);
+        heading.setText(text);
+        heading.setTextSize(15);
+        heading.setTextColor(app.night?0xffe4edf7:0xff152e45);
+        heading.setMaxLines(2);
+        heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        copy.addView(heading);
+        JSONObject up=item.optJSONObject("upper");
+        if(up!=null){
+            TextView author=new TextView(app);
+            author.setPadding(0,app.dp(6),0,0);
+            author.setText(up.optString("name"));
+            author.setSingleLine();
+            author.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            author.setTextSize(12);
+            author.setTextColor(app.night?0xffa4b6cc:0xff52697f);
+            copy.addView(author);
+        }
+        card.addView(copy,new LayoutParams(0,-2,1));
+        LayoutParams lp=new LayoutParams(-1,-2);
+        lp.bottomMargin=app.dp(10);
+        list.addView(card,lp);
+        int token=generation;
+        covers.load(item.optString("cover"),bitmap->{
+            if(token!=generation)return;
+            app.runOnUiThread(()->{
+                if(token!=generation)return;
+                picture.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                picture.setImageBitmap(bitmap);
+            });
+        });
+    }
     void display(JSONObject data){
         list.removeAllViews();
         JSONArray rows=data.optJSONArray(folder==0?"list":"medias");
@@ -119,9 +200,7 @@ final class Library extends LinearLayout {
             }else{
                 String bv=r.optString("bvid",r.optString("bv_id"));
                 if(r.optInt("type")!=2 || !bv.matches("BV[A-Za-z0-9]{10}"))continue;
-                JSONObject up=r.optJSONObject("upper");
-                row(text+(up==null?"":"\n"+up.optString("name")),v->
-                    app.openPage(text,"https://player.bilibili.com/player.html?bvid="+bv+"&page=1&autoplay=0&danmaku=0",false));
+                video(r,text,bv);
             }
         }
         if(list.getChildCount()==0)row(folder==0?"还没有收藏夹":"本页没有可播放的收藏视频",null);

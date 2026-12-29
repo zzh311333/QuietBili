@@ -51,6 +51,13 @@ public class Main extends Activity {
         image.setScaleType(ImageView.ScaleType.CENTER_CROP);
         if(!night)image.setColorFilter(0x590b223b,PorterDuff.Mode.SRC_OVER);
         home.addView(image);
+        ImageView logo=new ImageView(this);
+        logo.setImageResource(R.drawable.moon_tv);
+        logo.setContentDescription("静搜");
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        logo.setScaleX(1.56f);
+        logo.setScaleY(1.56f);
+        home.addView(logo,new FrameLayout.LayoutParams(0,0,Gravity.TOP|Gravity.CENTER_HORIZONTAL));
         LinearLayout bar=new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackground(pill(night?0xf51b2a40:0xf5eff5f9));
@@ -106,7 +113,18 @@ public class Main extends Activity {
             }
             FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)bar.getLayoutParams();
             int width=Math.min(dp(540),Math.round((r-l)*(wide?.61f:.88f)));
-            int y=Math.max(0,Math.round((bottom-t)*(wide?.38f:.35f))-dp(28));
+            int height=bottom-t;
+            int y=Math.max(0,Math.round(height*(wide?.48f:.39f))-dp(28));
+            FrameLayout.LayoutParams mark=(FrameLayout.LayoutParams)logo.getLayoutParams();
+            int size=Math.max(0,Math.min(y-dp(8),dp(wide?87:116)));
+            if(size<dp(54))size=0;
+            int top=Math.max(0,y-size-dp(4));
+            if(mark.height!=size || mark.topMargin!=top){
+                mark.height=size;
+                mark.width=size;
+                mark.topMargin=top;
+                logo.setLayoutParams(mark);
+            }
             if(lp.width!=width || lp.topMargin!=y){
                 lp.width=width; lp.topMargin=y;
                 bar.setLayoutParams(lp);
