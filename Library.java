@@ -73,6 +73,7 @@ final class Library extends LinearLayout {
     void login(){
         row("登录后，只显示你创建的收藏夹和其中的视频",null);
         row("登录哔哩哔哩  ›",v->app.openPage("登录后点右侧","https://passport.bilibili.com/login",true));
+        row("检查更新 (v"+Updater.currentVersion(app)+")",v->Updater.check(app,true));
     }
     void load(){
         int token=++generation;
@@ -117,8 +118,7 @@ final class Library extends LinearLayout {
     void video(VideoGrid grid,JSONObject item,String text,String bv){
         LinearLayout card=new LinearLayout(app);
         card.setOrientation(VERTICAL);
-        card.setOnClickListener(v->app.openPage(text,
-            "https://player.bilibili.com/player.html?bvid="+bv+"&page=1&autoplay=0&danmaku=0",false));
+        card.setOnClickListener(v->app.openPlayer(bv,text));
         FrameLayout frame=new FrameLayout(app){
             @Override protected void onMeasure(int w,int h){
                 super.onMeasure(w,MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(w)*9/16,MeasureSpec.EXACTLY));
@@ -235,13 +235,16 @@ final class Library extends LinearLayout {
         if(list.getChildCount()==0)row(folder==0?"还没有收藏夹":"本页没有可播放的收藏视频",null);
         if(page>1)row("‹  上一页",v->{page--;load();});
         if(folder!=0 && data.optBoolean("has_more"))row("下一页  ›",v->{page++;load();});
-        if(folder==0)row("退出登录",v->new android.app.AlertDialog.Builder(app)
-            .setMessage("清除静搜中的网页登录状态？")
+        if(folder==0){
+            row("检查更新 (v"+Updater.currentVersion(app)+")",v->Updater.check(app,true));
+            row("退出登录",v->new android.app.AlertDialog.Builder(app)
+            .setMessage("清除静哩中的网页登录状态？")
             .setNegativeButton("取消",null)
             .setPositiveButton("退出",(d,w)->{
                 cancel();list.removeAllViews();
                 CookieManager.getInstance().removeAllCookies(done->{if(app.library==this)load();});
             }).show());
+        }
     }
     static class SignedOut extends IOException {}
     static JSONObject get(String path,String cookies)throws Exception{
