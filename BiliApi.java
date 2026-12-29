@@ -2,6 +2,7 @@ package local.quiet.bili;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.util.Xml;
 import android.webkit.CookieManager;
 import java.io.*;
 import java.net.URL;
@@ -10,8 +11,12 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.*;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.Inflater;
+import java.util.zip.InflaterInputStream;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.*;
+import org.xmlpull.v1.XmlPullParser;
 
 final class BiliApi {
     static final String API = "https://api.bilibili.com";
@@ -620,6 +625,172 @@ final class BiliApi {
             o.optLong("like", 0),
             pinned
         );
+    }
+
+    // ---------- Subtitles & Danmaku ----------
+
+    static final class SubtitleTrack {
+        final String lan;
+        final String lanDoc;
+        final String url;
+        SubtitleTrack(String lan, String lanDoc, String url) {
+            this.lan = lan;
+            this.lanDoc = lanDoc;
+            this.url = url;
+        }
+    }
+
+    static final class SubtitleCue {
+        final double from;
+        final double to;
+        final String content;
+        SubtitleCue(double from, double to, String content) {
+            this.from = from;
+            this.to = to;
+            this.content = content;
+        }
+    }
+
+    static final class DanmakuItem {
+        final int timeMs;
+        final int mode;   // 1-3 scroll, 4 bottom, 5 top
+        final int color;  // 0xFFRRGGBB
+        final String text;
+        DanmakuItem(int timeMs, int mode, int color, String text) {
+            this.timeMs = timeMs;
+            this.mode = mode;
+            this.color = color;
+            this.text = text;
+        }
+    }
+
+    List<SubtitleTrack> getSubtitleTracks(String bvid, long cid) {
+        List<SubtitleTrack> out = new ArrayList<>();
+        try {
+            Map<String, String> params = new HashMap<>();
+            params.put("bvid", bvid);
+            params.put("cid", String.valueOf(cid));
+            JSONObject data = getWithWbi("/x/player/wbi/v2", params);
+            if (data == null) return out;
+            JSONObject sub = data.optJSONObject("subtitle");
+            if (sub == null) return out;
+            JSONArray list = sub.optJSONArray("subtitles");
+            if (list == null) return out;
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject o = list.optJSONObject(i);
+                if (o == null) continue;
+                String rawUrl = o.optString("subtitle_url", "").trim();
+                if (rawUrl.isEmpty()) continue;
+                String url = rawUrl.startsWith("//") ? "https:" + rawUrl
+                    : (rawUrl.startsWith("http://") ? "https://" + rawUrl.substring(7) : rawUrl);
+                String lan = o.optString("lan", "");
+                String doc = o.optString("lan_doc", lan.isEmpty() ? "字幕" : lan);
+                out.add(new SubtitleTrack(lan, doc, url));
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    List<SubtitleCue> getSubtitleCues(String subtitleUrl) {
+        List<SubtitleCue> out = new ArrayList<>();
+        try {
+            JSONObject root = requestJson("GET", subtitleUrl, null);
+            JSONArray body = root.optJSONArray("body");
+            if (body == null) return out;
+            for (int i = 0; i < body.length(); i++) {
+                JSONObject o = body.optJSONObject(i);
+                if (o == null) continue;
+                String content = o.optString("content", "").trim();
+                if (content.isEmpty()) continue;
+                out.add(new SubtitleCue(o.optDouble("from", 0), o.optDouble("to", 0), content));
+            }
+            Collections.sort(out, (a, b) -> Double.compare(a.from, b.from));
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    List<DanmakuItem> getDanmaku(long cid) {
+        List<DanmakuItem> out = new ArrayList<>();
+        HttpsURLConnection c = null;
+        try {
+            c = (HttpsURLConnection) new URL(API + "/x/v1/dm/list.so?oid=" + cid).openConnection();
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(15000);
+            c.setRequestProperty("User-Agent", UA);
+            c.setRequestProperty("Referer", REFERER);
+            c.setRequestProperty("Accept-Encoding", "identity");
+            if (c.getResponseCode() != 200) return out;
+            byte[] raw;
+            try (InputStream in = c.getInputStream(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    if (bos.size() + n > 6 * 1024 * 1024) break;
+                    bos.write(buf, 0, n);
+                }
+                raw = bos.toByteArray();
+            }
+            String xml = decodeDanmakuXml(raw);
+            if (xml == null || xml.isEmpty()) return out;
+            XmlPullParser parser = Xml.newPullParser();
+            parser.setInput(new StringReader(xml));
+            int event = parser.getEventType();
+            while (event != XmlPullParser.END_DOCUMENT) {
+                if (event == XmlPullParser.START_TAG && "d".equals(parser.getName())) {
+                    String p = parser.getAttributeValue(null, "p");
+                    String text = parser.nextText();
+                    if (p != null && text != null) {
+                        text = text.trim();
+                        if (!text.isEmpty()) {
+                            String[] parts = p.split(",");
+                            if (parts.length >= 4) {
+                                try {
+                                    int timeMs = Math.round(Float.parseFloat(parts[0]) * 1000f);
+                                    int mode = Integer.parseInt(parts[1]);
+                                    int rgb = Integer.parseInt(parts[3]) & 0x00ffffff;
+                                    if (mode == 1 || mode == 2 || mode == 3 || mode == 4 || mode == 5) {
+                                        out.add(new DanmakuItem(timeMs, mode, 0xff000000 | rgb, text));
+                                    }
+                                } catch (NumberFormatException ignored) {}
+                            }
+                        }
+                    }
+                }
+                event = parser.next();
+            }
+            Collections.sort(out, (a, b) -> Integer.compare(a.timeMs, b.timeMs));
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.disconnect();
+        }
+        return out;
+    }
+
+    private static String decodeDanmakuXml(byte[] raw) {
+        if (raw == null || raw.length < 4) return null;
+        if (raw[0] == '<') {
+            return new String(raw, StandardCharsets.UTF_8);
+        }
+        if ((raw[0] & 0xff) == 0x1f && (raw[1] & 0xff) == 0x8b) {
+            try (InputStream in = new GZIPInputStream(new ByteArrayInputStream(raw))) {
+                return readUtf8(in);
+            } catch (Exception ignored) {}
+        }
+        try (InputStream in = new InflaterInputStream(new ByteArrayInputStream(raw), new Inflater(true))) {
+            return readUtf8(in);
+        } catch (Exception ignored) {}
+        try (InputStream in = new InflaterInputStream(new ByteArrayInputStream(raw), new Inflater(false))) {
+            return readUtf8(in);
+        } catch (Exception ignored) {}
+        return new String(raw, StandardCharsets.UTF_8);
+    }
+
+    private static String readUtf8(InputStream in) throws IOException {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
+        return bos.toString("UTF-8");
     }
 
     // ---------- Formatters ----------

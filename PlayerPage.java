@@ -26,6 +26,9 @@ final class PlayerPage extends LinearLayout {
     private static final int PINK = 0xffFB7299;
     private static final float[] SPEEDS = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f};
     private static final String PREF_LONG_PRESS_SPEED = "long_press_speed";
+    private static final String PREF_SUBTITLE_SIZE = "subtitle_size";
+    private static final float[] SUBTITLE_SIZES = {13f, 16f, 19f};
+    private static final String[] SUBTITLE_SIZE_NAMES = {"小", "中", "大"};
 
     final Main app;
     final String bvid;
@@ -36,11 +39,16 @@ final class PlayerPage extends LinearLayout {
     final TextView headerTitle;
     final FrameLayout videoBox;
     final TextureView textureView;
+    final DanmakuView danmakuView;
+    final TextView subtitleView;
     final ProgressBar spinner;
     final FrameLayout controlsOverlay;
     final TextView centerPlayBtn;
     final TextView timeLabel;
     final SeekBar seekBar;
+    final TextView danmakuToggleBtn;
+    final TextView danmakuSettingBtn;
+    final TextView subtitleBtn;
     final TextView qualityBtn;
     final TextView speedBtn;
     final TextView fullBtn;
@@ -72,6 +80,10 @@ final class PlayerPage extends LinearLayout {
     long shareCount;
     List<BiliApi.QualityOption> qualities = new ArrayList<>();
     JSONObject lastDashPlayInfo;
+    List<BiliApi.SubtitleTrack> subtitleTracks = new ArrayList<>();
+    BiliApi.SubtitleTrack activeSubtitleTrack;
+    List<BiliApi.SubtitleCue> subtitleCues = Collections.emptyList();
+    int subtitleSizeIdx;
     boolean commentsExpanded;
     boolean commentsLoaded;
 
@@ -106,7 +118,7 @@ final class PlayerPage extends LinearLayout {
         public void run() {
             if (released) return;
             updateProgressAndSync();
-            ui.postDelayed(this, 400);
+            ui.postDelayed(this, 250);
         }
     };
 
@@ -115,6 +127,7 @@ final class PlayerPage extends LinearLayout {
         this.app = a;
         this.bvid = bvid;
         this.prefs = a.getApplicationContext().getSharedPreferences("jingli_prefs", Context.MODE_PRIVATE);
+        this.subtitleSizeIdx = Math.max(0, Math.min(2, prefs.getInt(PREF_SUBTITLE_SIZE, 1)));
         setOrientation(VERTICAL);
         setBackgroundColor(0xff0d0d0d);
 
@@ -201,6 +214,23 @@ final class PlayerPage extends LinearLayout {
         });
         videoBox.addView(textureView, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
 
+        danmakuView = new DanmakuView(a);
+        videoBox.addView(danmakuView, new FrameLayout.LayoutParams(-1, -1));
+
+        subtitleView = new TextView(a);
+        subtitleView.setTextColor(0xffffffff);
+        subtitleView.setTextSize(SUBTITLE_SIZES[subtitleSizeIdx]);
+        subtitleView.setGravity(Gravity.CENTER);
+        subtitleView.setMaxLines(3);
+        subtitleView.setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4));
+        subtitleView.setBackground(pill(0x99000000, a.dp(6)));
+        subtitleView.setVisibility(GONE);
+        FrameLayout.LayoutParams subLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        subLp.leftMargin = a.dp(16);
+        subLp.rightMargin = a.dp(16);
+        subLp.bottomMargin = a.dp(74);
+        videoBox.addView(subtitleView, subLp);
+
         spinner = new ProgressBar(a);
         videoBox.addView(spinner, new FrameLayout.LayoutParams(a.dp(40), a.dp(40), Gravity.CENTER));
 
@@ -274,15 +304,28 @@ final class PlayerPage extends LinearLayout {
         row2.setGravity(Gravity.CENTER_VERTICAL);
         row2.setPadding(0, a.dp(4), 0, 0);
 
+        danmakuToggleBtn = makeControlPill("弹", v -> toggleDanmaku());
+        row2.addView(danmakuToggleBtn, -2, -2);
+
+        danmakuSettingBtn = makeControlPill("弹设", v -> showDanmakuSettingsDialog());
+        LayoutParams dsLp = new LayoutParams(-2, -2);
+        dsLp.leftMargin = a.dp(6);
+        row2.addView(danmakuSettingBtn, dsLp);
+
+        subtitleBtn = makeControlPill("字幕", v -> showSubtitleDialog());
+        LayoutParams stLp = new LayoutParams(-2, -2);
+        stLp.leftMargin = a.dp(6);
+        row2.addView(subtitleBtn, stLp);
+
         View spacer = new View(a);
         row2.addView(spacer, new LayoutParams(0, 1, 1));
 
         qualityBtn = makeControlPill("自动", v -> showQualityDialog());
         row2.addView(qualityBtn, -2, -2);
 
-        speedBtn = makeControlPill("1.0x 倍速", v -> showSpeedDialog());
+        speedBtn = makeControlPill("1.0x", v -> showSpeedDialog());
         LayoutParams spLp = new LayoutParams(-2, -2);
-        spLp.leftMargin = a.dp(8);
+        spLp.leftMargin = a.dp(6);
         row2.addView(speedBtn, spLp);
 
         fullBtn = new TextView(a);
@@ -290,9 +333,12 @@ final class PlayerPage extends LinearLayout {
         fullBtn.setTextColor(0xffffffff);
         fullBtn.setTextSize(18);
         fullBtn.setGravity(Gravity.CENTER);
-        fullBtn.setPadding(a.dp(12), a.dp(2), a.dp(4), a.dp(2));
+        fullBtn.setPadding(a.dp(10), a.dp(2), a.dp(2), a.dp(2));
         fullBtn.setOnClickListener(v -> toggleFullscreen());
         row2.addView(fullBtn, -2, -2);
+
+        refreshDanmakuTogglePill();
+        refreshSubtitlePill();
 
         bottomBar.addView(row2, -1, -2);
         controlsOverlay.addView(bottomBar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
@@ -511,6 +557,12 @@ final class PlayerPage extends LinearLayout {
         controlsVisible = visible;
         controlsOverlay.setVisibility(visible ? VISIBLE : GONE);
         if (!visible) ui.removeCallbacks(hideControlsTask);
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) subtitleView.getLayoutParams();
+        int targetMargin = app.dp(visible ? 74 : 12);
+        if (lp.bottomMargin != targetMargin) {
+            lp.bottomMargin = targetMargin;
+            subtitleView.setLayoutParams(lp);
+        }
     }
 
     private void scheduleHideControls() {
@@ -538,6 +590,7 @@ final class PlayerPage extends LinearLayout {
                     isFavoured = fav;
                     bindVideoInfo(info);
                     loadStream(currentCid, 0, 0, false);
+                    loadCidExtras(currentCid);
                 });
             } catch (Exception e) {
                 final String msg = e.getMessage() != null ? e.getMessage() : "加载视频失败";
@@ -595,6 +648,7 @@ final class PlayerPage extends LinearLayout {
                         currentCid = pCid;
                         paintEpisodeChips();
                         loadStream(currentCid, currentQn, 0, false);
+                        loadCidExtras(currentCid);
                     }
                 });
                 LayoutParams clp = new LayoutParams(-2, -2);
@@ -899,6 +953,8 @@ final class PlayerPage extends LinearLayout {
         if (audioPlayer != null && audioPrepared) {
             try { audioPlayer.seekTo(ms); } catch (Exception ignored) {}
         }
+        danmakuView.seekTo(ms);
+        updateSubtitleAt(ms);
     }
 
     private float getLongPressSpeed() {
@@ -921,7 +977,7 @@ final class PlayerPage extends LinearLayout {
 
     private void applySpeed(float speed, boolean updateButton) {
         playbackSpeed = speed;
-        if (updateButton) speedBtn.setText(formatSpeed(speed) + " 倍速");
+        if (updateButton) speedBtn.setText(formatSpeed(speed));
         boolean failed = false;
         if (videoPlayer != null && videoPrepared) {
             try {
@@ -958,13 +1014,314 @@ final class PlayerPage extends LinearLayout {
                 seekBar.setProgress(pos);
                 timeLabel.setText(BiliApi.formatMs(pos) + " / " + BiliApi.formatMs(durationMs));
             }
-            if (audioPlayer != null && videoPlayer.isPlaying() && audioPlayer.isPlaying()) {
+            boolean playingNow = videoPlayer.isPlaying();
+            danmakuView.syncPlayback(pos, playingNow, playbackSpeed);
+            updateSubtitleAt(pos);
+            if (audioPlayer != null && playingNow && audioPlayer.isPlaying()) {
                 int vPos = videoPlayer.getCurrentPosition();
                 if (Math.abs(vPos - pos) > 350) {
                     videoPlayer.seekTo(pos);
                 }
             }
         } catch (Exception ignored) {}
+    }
+
+    // ---------- Subtitles & Danmaku ----------
+
+    private void loadCidExtras(final long cid) {
+        subtitleTracks = new ArrayList<>();
+        activeSubtitleTrack = null;
+        subtitleCues = Collections.emptyList();
+        subtitleView.setVisibility(GONE);
+        refreshSubtitlePill();
+        danmakuView.setDanmakuList(Collections.emptyList(), 0);
+
+        new Thread(() -> {
+            List<BiliApi.DanmakuItem> dmList = app.api.getDanmaku(cid);
+            app.runOnUiThread(() -> {
+                if (released || cid != currentCid) return;
+                danmakuView.setDanmakuList(dmList, getCurrentPosMs());
+                danmakuView.syncPlayback(getCurrentPosMs(), isPlaying(), playbackSpeed);
+            });
+        }).start();
+
+        new Thread(() -> {
+            List<BiliApi.SubtitleTrack> tracks = app.api.getSubtitleTracks(bvid, cid);
+            app.runOnUiThread(() -> {
+                if (released || cid != currentCid) return;
+                subtitleTracks = tracks;
+                refreshSubtitlePill();
+            });
+        }).start();
+    }
+
+    private void toggleDanmaku() {
+        danmakuView.enabled = !danmakuView.enabled;
+        danmakuView.savePrefs();
+        if (danmakuView.enabled) {
+            danmakuView.seekTo(getCurrentPosMs());
+            danmakuView.syncPlayback(getCurrentPosMs(), isPlaying(), playbackSpeed);
+        }
+        refreshDanmakuTogglePill();
+        Toast.makeText(app, danmakuView.enabled ? "已开启弹幕" : "已关闭弹幕", Toast.LENGTH_SHORT).show();
+    }
+
+    private void refreshDanmakuTogglePill() {
+        boolean on = danmakuView.enabled;
+        danmakuToggleBtn.setTextColor(on ? PINK : 0xbbffffff);
+        GradientDrawable bg = pill(on ? 0x33FB7299 : 0x66000000, app.dp(10));
+        bg.setStroke(app.dp(1), on ? PINK : 0x55ffffff);
+        danmakuToggleBtn.setBackground(bg);
+    }
+
+    private void refreshSubtitlePill() {
+        boolean active = activeSubtitleTrack != null;
+        subtitleBtn.setText(active ? "字幕:开" : "字幕");
+        subtitleBtn.setTextColor(active ? PINK : (subtitleTracks.isEmpty() ? 0x88ffffff : 0xffffffff));
+        GradientDrawable bg = pill(active ? 0x33FB7299 : 0x66000000, app.dp(10));
+        bg.setStroke(app.dp(1), active ? PINK : 0x55ffffff);
+        subtitleBtn.setBackground(bg);
+    }
+
+    private void updateSubtitleAt(int posMs) {
+        if (activeSubtitleTrack == null || subtitleCues.isEmpty()) {
+            if (subtitleView.getVisibility() != GONE) subtitleView.setVisibility(GONE);
+            return;
+        }
+        double sec = posMs / 1000.0;
+        int lo = 0, hi = subtitleCues.size() - 1;
+        int found = -1;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            BiliApi.SubtitleCue c = subtitleCues.get(mid);
+            if (sec < c.from) {
+                hi = mid - 1;
+            } else if (sec > c.to) {
+                lo = mid + 1;
+            } else {
+                found = mid;
+                break;
+            }
+        }
+        if (found >= 0) {
+            String txt = subtitleCues.get(found).content;
+            if (!txt.contentEquals(subtitleView.getText())) subtitleView.setText(txt);
+            if (subtitleView.getVisibility() != VISIBLE) subtitleView.setVisibility(VISIBLE);
+        } else {
+            if (subtitleView.getVisibility() != GONE) subtitleView.setVisibility(GONE);
+        }
+    }
+
+    private void showSubtitleDialog() {
+        if (subtitleTracks.isEmpty()) {
+            String hint = app.api.isLoggedIn()
+                ? "当前视频暂无可用字幕"
+                : "当前视频暂无公开字幕（登录后可加载 B 站 AI 字幕）";
+            Toast.makeText(app, hint, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] labels = new String[subtitleTracks.size() + 1];
+        labels[0] = "关闭字幕";
+        int checked = 0;
+        for (int i = 0; i < subtitleTracks.size(); i++) {
+            BiliApi.SubtitleTrack t = subtitleTracks.get(i);
+            labels[i + 1] = t.lanDoc;
+            if (activeSubtitleTrack != null && activeSubtitleTrack.lan.equals(t.lan)) {
+                checked = i + 1;
+            }
+        }
+        new AlertDialog.Builder(app)
+            .setTitle("选择字幕")
+            .setSingleChoiceItems(labels, checked, (d, which) -> {
+                d.dismiss();
+                if (which == 0) {
+                    activeSubtitleTrack = null;
+                    subtitleCues = Collections.emptyList();
+                    subtitleView.setVisibility(GONE);
+                    refreshSubtitlePill();
+                } else {
+                    selectSubtitleTrack(subtitleTracks.get(which - 1));
+                }
+            })
+            .setNeutralButton("字号：" + SUBTITLE_SIZE_NAMES[subtitleSizeIdx] + "（切换）", (d, w) -> {
+                subtitleSizeIdx = (subtitleSizeIdx + 1) % SUBTITLE_SIZES.length;
+                prefs.edit().putInt(PREF_SUBTITLE_SIZE, subtitleSizeIdx).apply();
+                subtitleView.setTextSize(SUBTITLE_SIZES[subtitleSizeIdx]);
+                Toast.makeText(app, "字幕字号已设为：" + SUBTITLE_SIZE_NAMES[subtitleSizeIdx], Toast.LENGTH_SHORT).show();
+            })
+            .show();
+    }
+
+    private void selectSubtitleTrack(final BiliApi.SubtitleTrack track) {
+        final long cid = currentCid;
+        activeSubtitleTrack = track;
+        subtitleCues = Collections.emptyList();
+        refreshSubtitlePill();
+        Toast.makeText(app, "正在加载字幕：" + track.lanDoc, Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            List<BiliApi.SubtitleCue> cues = app.api.getSubtitleCues(track.url);
+            app.runOnUiThread(() -> {
+                if (released || cid != currentCid || activeSubtitleTrack != track) return;
+                subtitleCues = cues;
+                updateSubtitleAt(getCurrentPosMs());
+                if (cues.isEmpty()) {
+                    Toast.makeText(app, "该字幕轨内容为空", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }).start();
+    }
+
+    private void showDanmakuSettingsDialog() {
+        ScrollView sv = new ScrollView(app);
+        LinearLayout panel = new LinearLayout(app);
+        panel.setOrientation(VERTICAL);
+        int pad = app.dp(18);
+        panel.setPadding(pad, app.dp(12), pad, app.dp(12));
+        sv.addView(panel);
+
+        // 1. Enable switch
+        Switch enableSw = new Switch(app);
+        enableSw.setText("显示弹幕");
+        enableSw.setTextSize(15);
+        enableSw.setChecked(danmakuView.enabled);
+        enableSw.setOnCheckedChangeListener((b, isChecked) -> {
+            danmakuView.enabled = isChecked;
+            danmakuView.savePrefs();
+            if (isChecked) {
+                danmakuView.seekTo(getCurrentPosMs());
+                danmakuView.syncPlayback(getCurrentPosMs(), isPlaying(), playbackSpeed);
+            }
+            refreshDanmakuTogglePill();
+        });
+        panel.addView(enableSw, -1, -2);
+
+        // 2. Opacity slider (30..100)
+        TextView alphaLabel = new TextView(app);
+        alphaLabel.setText("不透明度：" + danmakuView.alphaPercent + "%");
+        alphaLabel.setPadding(0, aDp(12), 0, aDp(2));
+        panel.addView(alphaLabel);
+        SeekBar alphaBar = new SeekBar(app);
+        alphaBar.setMax(70);
+        alphaBar.setProgress(danmakuView.alphaPercent - 30);
+        alphaBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                int val = p + 30;
+                alphaLabel.setText("不透明度：" + val + "%");
+                if (fromUser) { danmakuView.alphaPercent = val; danmakuView.savePrefs(); }
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        panel.addView(alphaBar, -1, -2);
+
+        // 3. Font scale slider (70..150%)
+        int curScalePct = Math.round(danmakuView.textScale * 100);
+        TextView scaleLabel = new TextView(app);
+        scaleLabel.setText("字体大小：" + curScalePct + "%");
+        scaleLabel.setPadding(0, aDp(10), 0, aDp(2));
+        panel.addView(scaleLabel);
+        SeekBar scaleBar = new SeekBar(app);
+        scaleBar.setMax(80);
+        scaleBar.setProgress(Math.max(0, Math.min(80, curScalePct - 70)));
+        scaleBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                int pct = p + 70;
+                scaleLabel.setText("字体大小：" + pct + "%");
+                if (fromUser) { danmakuView.textScale = pct / 100f; danmakuView.savePrefs(); }
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        panel.addView(scaleBar, -1, -2);
+
+        // 4. Speed slider (0.6x..1.6x)
+        int curSpdPct = Math.round(danmakuView.speedFactor * 10);
+        TextView spdLabel = new TextView(app);
+        spdLabel.setText(String.format(Locale.ROOT, "弹幕速度：%.1fx", curSpdPct / 10f));
+        spdLabel.setPadding(0, aDp(10), 0, aDp(2));
+        panel.addView(spdLabel);
+        SeekBar spdBar = new SeekBar(app);
+        spdBar.setMax(10);
+        spdBar.setProgress(Math.max(0, Math.min(10, curSpdPct - 6)));
+        spdBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                float val = (p + 6) / 10f;
+                spdLabel.setText(String.format(Locale.ROOT, "弹幕速度：%.1fx", val));
+                if (fromUser) { danmakuView.speedFactor = val; danmakuView.savePrefs(); }
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        panel.addView(spdBar, -1, -2);
+
+        // 5. Display area selector
+        TextView areaTitle = new TextView(app);
+        areaTitle.setText("显示区域");
+        areaTitle.setPadding(0, aDp(12), 0, aDp(6));
+        panel.addView(areaTitle);
+        LinearLayout areaRow = new LinearLayout(app);
+        final TextView[] areaBtns = new TextView[DanmakuView.AREA_LABELS.length];
+        for (int i = 0; i < DanmakuView.AREA_LABELS.length; i++) {
+            final int idx = i;
+            TextView b = new TextView(app);
+            b.setText(DanmakuView.AREA_LABELS[i]);
+            b.setTextSize(12);
+            b.setGravity(Gravity.CENTER);
+            b.setPadding(aDp(6), aDp(6), aDp(6), aDp(6));
+            b.setOnClickListener(v -> {
+                danmakuView.areaMode = idx;
+                danmakuView.savePrefs();
+                paintAreaBtns(areaBtns, idx);
+            });
+            LayoutParams blp = new LayoutParams(0, -2, 1);
+            if (i > 0) blp.leftMargin = aDp(6);
+            areaRow.addView(b, blp);
+            areaBtns[i] = b;
+        }
+        paintAreaBtns(areaBtns, danmakuView.areaMode);
+        panel.addView(areaRow, -1, -2);
+
+        // 6. Type filters
+        TextView typeTitle = new TextView(app);
+        typeTitle.setText("弹幕类型");
+        typeTitle.setPadding(0, aDp(12), 0, aDp(4));
+        panel.addView(typeTitle);
+        LinearLayout typeRow = new LinearLayout(app);
+        CheckBox cbScroll = makeDanmakuTypeCheck("滚动", danmakuView.showScroll, checked -> {
+            danmakuView.showScroll = checked; danmakuView.savePrefs();
+        });
+        CheckBox cbTop = makeDanmakuTypeCheck("顶部", danmakuView.showTop, checked -> {
+            danmakuView.showTop = checked; danmakuView.savePrefs();
+        });
+        CheckBox cbBottom = makeDanmakuTypeCheck("底部", danmakuView.showBottom, checked -> {
+            danmakuView.showBottom = checked; danmakuView.savePrefs();
+        });
+        typeRow.addView(cbScroll, new LayoutParams(0, -2, 1));
+        typeRow.addView(cbTop, new LayoutParams(0, -2, 1));
+        typeRow.addView(cbBottom, new LayoutParams(0, -2, 1));
+        panel.addView(typeRow, -1, -2);
+
+        new AlertDialog.Builder(app)
+            .setTitle("弹幕设置")
+            .setView(sv)
+            .setPositiveButton("完成", null)
+            .show();
+    }
+
+    private void paintAreaBtns(TextView[] btns, int selected) {
+        for (int i = 0; i < btns.length; i++) {
+            boolean act = i == selected;
+            btns[i].setBackground(pill(act ? PINK : 0x22888888, aDp(8)));
+            btns[i].setTextColor(act ? 0xffffffff : 0xff666666);
+        }
+    }
+
+    private CheckBox makeDanmakuTypeCheck(String label, boolean initial, java.util.function.Consumer<Boolean> onChanged) {
+        CheckBox cb = new CheckBox(app);
+        cb.setText(label);
+        cb.setChecked(initial);
+        cb.setOnCheckedChangeListener((b, isChecked) -> onChanged.accept(isChecked));
+        return cb;
     }
 
     // ---------- Dialogs & Controls ----------
