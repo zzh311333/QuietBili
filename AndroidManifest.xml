@@ -1,8 +1,8 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.quiet.bili" android:versionCode="5" android:versionName="1.4">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.quiet.bili" android:versionCode="6" android:versionName="1.5">
  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
  <uses-permission android:name="android.permission.INTERNET"/>
  <application android:label="静搜" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:theme="@style/App" android:allowBackup="false" android:usesCleartextTraffic="false">
-  <activity android:name=".Main" android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden" android:windowSoftInputMode="adjustResize|stateAlwaysHidden" android:exported="true" android:launchMode="singleTask" android:enableOnBackInvokedCallback="false">
+  <activity android:name=".Main" android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|keyboardHidden" android:windowSoftInputMode="adjustResize|stateAlwaysHidden" android:exported="true" android:launchMode="singleTask" android:enableOnBackInvokedCallback="false">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
   </activity>
  </application>

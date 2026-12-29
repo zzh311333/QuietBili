@@ -37,7 +37,7 @@ final class Library extends LinearLayout {
         scroll=new ScrollView(a);
         list=new LinearLayout(a);
         list.setOrientation(VERTICAL);
-        int pad=a.dp(16);
+        int pad=a.dp(12);
         list.setPadding(pad,pad,pad,pad);
         scroll.addView(list);
         addView(scroll,new LayoutParams(-1,0,1));
@@ -54,6 +54,7 @@ final class Library extends LinearLayout {
             android.graphics.drawable.GradientDrawable bg=app.pill(app.night?0xff1a2a3e:0xffffffff);
             bg.setCornerRadius(app.dp(15));
             t.setBackground(bg);
+            t.setTag("row");
         }
         LayoutParams lp=new LayoutParams(-1,-2);
         lp.bottomMargin=app.dp(10);
@@ -113,17 +114,16 @@ final class Library extends LinearLayout {
             }
         }).start();
     }
-    void video(JSONObject item,String text,String bv){
+    void video(VideoGrid grid,JSONObject item,String text,String bv){
         LinearLayout card=new LinearLayout(app);
-        card.setGravity(Gravity.CENTER_VERTICAL);
-        int pad=app.dp(10);
-        card.setPadding(pad,pad,pad,pad);
-        android.graphics.drawable.GradientDrawable body=app.pill(app.night?0xff19293c:0xffffffff);
-        body.setCornerRadius(app.dp(16));
-        card.setBackground(body);
+        card.setOrientation(VERTICAL);
         card.setOnClickListener(v->app.openPage(text,
             "https://player.bilibili.com/player.html?bvid="+bv+"&page=1&autoplay=0&danmaku=0",false));
-        FrameLayout frame=new FrameLayout(app);
+        FrameLayout frame=new FrameLayout(app){
+            @Override protected void onMeasure(int w,int h){
+                super.onMeasure(w,MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(w)*9/16,MeasureSpec.EXACTLY));
+            }
+        };
         android.graphics.drawable.GradientDrawable base=app.pill(0xff101d31);
         base.setCornerRadius(app.dp(10));
         frame.setBackground(base);
@@ -144,19 +144,29 @@ final class Library extends LinearLayout {
             label.bottomMargin=label.rightMargin=app.dp(4);
             frame.addView(duration,label);
         }
-        int width=app.dp(128);
-        card.addView(frame,width,width*9/16);
-        card.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
-            int w=Math.min(app.dp(168),Math.round((r-l)*.39f));
-            ViewGroup.LayoutParams lp=frame.getLayoutParams();
-            if(w!=lp.width){lp.width=w;lp.height=w*9/16;frame.setLayoutParams(lp);}
-        });
+        JSONObject stats=item.optJSONObject("cnt_info");
+        if(stats!=null && stats.has("play")){
+            long n=stats.optLong("play");
+            String views=n>=100000000?String.format(java.util.Locale.ROOT,"%.1f亿",n/1e8):
+                n>=10000?String.format(java.util.Locale.ROOT,"%.1f万",n/1e4):Long.toString(n);
+            TextView plays=new TextView(app);
+            plays.setText("▷ "+views);
+            plays.setTextColor(0xffffffff);
+            plays.setTextSize(11);
+            plays.setBackground(app.pill(0xb0000000));
+            plays.setPadding(app.dp(5),app.dp(1),app.dp(5),app.dp(1));
+            FrameLayout.LayoutParams pos=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.START);
+            pos.leftMargin=pos.bottomMargin=app.dp(4);
+            frame.addView(plays,pos);
+        }
+        card.addView(frame,-1,-2);
         LinearLayout copy=new LinearLayout(app);
         copy.setOrientation(VERTICAL);
-        copy.setPadding(app.dp(12),0,0,0);
+        copy.setPadding(app.dp(2),app.dp(7),app.dp(2),0);
         TextView heading=new TextView(app);
         heading.setText(text);
-        heading.setTextSize(15);
+        heading.setTextSize(14);
+        heading.setTag("heading");
         heading.setTextColor(app.night?0xffe4edf7:0xff152e45);
         heading.setMaxLines(2);
         heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -165,17 +175,19 @@ final class Library extends LinearLayout {
         if(up!=null){
             TextView author=new TextView(app);
             author.setPadding(0,app.dp(6),0,0);
-            author.setText(up.optString("name"));
+            long pub=item.optLong("pubtime");
+            String date=pub>0?"  ·  "+new java.text.SimpleDateFormat("yyyy-MM-dd",java.util.Locale.ROOT)
+                .format(new java.util.Date(pub*1000)):"";
+            author.setText(up.optString("name")+date);
             author.setSingleLine();
             author.setEllipsize(android.text.TextUtils.TruncateAt.END);
             author.setTextSize(12);
+            author.setTag("author");
             author.setTextColor(app.night?0xffa4b6cc:0xff52697f);
             copy.addView(author);
         }
-        card.addView(copy,new LayoutParams(0,-2,1));
-        LayoutParams lp=new LayoutParams(-1,-2);
-        lp.bottomMargin=app.dp(10);
-        list.addView(card,lp);
+        card.addView(copy,-1,-2);
+        grid.addView(card,new ViewGroup.LayoutParams(-1,-2));
         int token=generation;
         covers.load(item.optString("cover"),bitmap->{
             if(token!=generation)return;
@@ -186,8 +198,24 @@ final class Library extends LinearLayout {
             });
         });
     }
+    void refreshTheme(View v){
+        if(v==this)setBackgroundColor(app.surface());
+        if(v instanceof TextView){
+            TextView label=(TextView)v;
+            if("author".equals(v.getTag()))label.setTextColor(app.night?0xffa4b6cc:0xff52697f);
+            else if("heading".equals(v.getTag()))label.setTextColor(app.night?0xffe4edf7:0xff152e45);
+            else if("row".equals(v.getTag())){
+                ((android.graphics.drawable.GradientDrawable)v.getBackground()).setColor(app.night?0xff1a2a3e:0xffffffff);
+                label.setTextColor(app.ink());
+            }else if(v.getBackground()==null)label.setTextColor(app.ink());
+        }else if(v instanceof ViewGroup){
+            ViewGroup group=(ViewGroup)v;
+            for(int i=0;i<group.getChildCount();i++)refreshTheme(group.getChildAt(i));
+        }
+    }
     void display(JSONObject data){
         list.removeAllViews();
+        VideoGrid grid=new VideoGrid(app);
         JSONArray rows=data.optJSONArray(folder==0?"list":"medias");
         for(int i=0;rows!=null && i<rows.length();i++){
             JSONObject r=rows.optJSONObject(i);
@@ -200,9 +228,10 @@ final class Library extends LinearLayout {
             }else{
                 String bv=r.optString("bvid",r.optString("bv_id"));
                 if(r.optInt("type")!=2 || !bv.matches("BV[A-Za-z0-9]{10}"))continue;
-                video(r,text,bv);
+                video(grid,r,text,bv);
             }
         }
+        if(grid.getChildCount()>0)list.addView(grid,-1,-2);
         if(list.getChildCount()==0)row(folder==0?"还没有收藏夹":"本页没有可播放的收藏视频",null);
         if(page>1)row("‹  上一页",v->{page--;load();});
         if(folder!=0 && data.optBoolean("has_more"))row("下一页  ›",v->{page++;load();});

@@ -21,6 +21,63 @@ public class Main extends Activity {
     String search;
     boolean night, login;
     Library library;
+    ImageView image;
+    LinearLayout bar;
+    TextView star;
+    View go;
+    String searchStyle;
+    private void paintHome(){
+        int sky=night?0xff050d1e:0xff0074c6;
+        getWindow().setStatusBarColor(sky);
+        getWindow().setNavigationBarColor(night?0xff050d1e:0xff12384f);
+        root.setBackgroundColor(sky);
+        if(night)image.clearColorFilter();
+        else image.setColorFilter(0x590b223b,PorterDuff.Mode.SRC_OVER);
+        image.setImageDrawable(null);
+        int id=getResources().getConfiguration().orientation==2?R.drawable.sea:R.drawable.portrait;
+        image.setImageResource(id);
+        image.setTag(id);
+        bar.setBackground(pill(night?0xf51b2a40:0xf5eff5f9));
+        query.setHintTextColor(night?0xff9db2c8:0xff506b80);
+        query.setTextColor(ink());
+        star.setTextColor(ink());
+        go.setBackground(pill(night?0xff315675:0xff176da7));
+    }
+    @Override public void onConfigurationChanged(android.content.res.Configuration config){
+        super.onConfigurationChanged(config);
+        boolean dark=(config.uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+            ==android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        if(night==dark)return;
+        night=dark;
+        paintHome();
+        if(library!=null)library.refreshTheme(library);
+        if(web!=null){
+            results.setBackgroundColor(surface());
+            LinearLayout nav=(LinearLayout)results.getChildAt(0);
+            for(int i=0;i<nav.getChildCount();i++)((TextView)nav.getChildAt(i)).setTextColor(ink());
+            web.setBackgroundColor(surface());
+            styleSearch(web);
+        }
+    }
+    void styleSearch(WebView page){
+        if(page!=web || login || library!=null)return;
+        if(searchStyle==null){
+            try(java.io.InputStream in=getAssets().open("search.css");
+                java.util.Scanner scanner=new java.util.Scanner(in,"UTF-8")){
+                searchStyle=org.json.JSONObject.quote(scanner.useDelimiter("\\A").next());
+            }catch(java.io.IOException e){return;}
+        }
+        String js="(function(){var root=document.documentElement;if(!root)return;"
+            +"var search=location.hostname==='search.bilibili.com'||"
+            +"(location.hostname==='m.bilibili.com'&&/^\\/search(?:\\/|$)/.test(location.pathname));"
+            +"var sheet=document.getElementById('quiet-search-theme');"
+            +"if(!search){root.removeAttribute('data-quiet-night');if(sheet)sheet.remove();return;}"
+            +"if(!sheet){sheet=document.createElement('style');sheet.id='quiet-search-theme';"
+            +"sheet.textContent="+searchStyle+";(document.head||root).appendChild(sheet);}"
+            +(night?"root.setAttribute('data-quiet-night','1');":"root.removeAttribute('data-quiet-night');")
+            +"})();";
+        page.evaluateJavascript(js,null);
+    }
     int surface(){return night?0xff101c2b:0xfff2f6fa;}
     int ink(){return night?0xffc5d9eb:0xff17436a;}
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -47,9 +104,8 @@ public class Main extends Activity {
         setContentView(root);
         home=new FrameLayout(this);
         root.addView(home);
-        ImageView image=new ImageView(this);
+        image=new ImageView(this);
         image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        if(!night)image.setColorFilter(0x590b223b,PorterDuff.Mode.SRC_OVER);
         home.addView(image);
         ImageView logo=new ImageView(this);
         logo.setImageResource(R.drawable.moon_tv);
@@ -58,9 +114,8 @@ public class Main extends Activity {
         logo.setScaleX(1.56f);
         logo.setScaleY(1.56f);
         home.addView(logo,new FrameLayout.LayoutParams(0,0,Gravity.TOP|Gravity.CENTER_HORIZONTAL));
-        LinearLayout bar=new LinearLayout(this);
+        bar=new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackground(pill(night?0xf51b2a40:0xf5eff5f9));
         bar.setElevation(dp(6));
         bar.setPadding(dp(21),0,dp(5),0);
         home.addView(bar,new FrameLayout.LayoutParams(-2,dp(56),Gravity.TOP|Gravity.CENTER_HORIZONTAL));
@@ -69,8 +124,6 @@ public class Main extends Activity {
         query.setPadding(0,0,dp(6),0);
         query.setSingleLine();
         query.setHint("搜索哔哩哔哩");
-        query.setHintTextColor(night?0xff9db2c8:0xff506b80);
-        query.setTextColor(ink());
         query.setTextSize(17);
         query.setImeOptions(EditorInfo.IME_ACTION_SEARCH|EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         query.setOnEditorActionListener((v,id,k)->{
@@ -80,12 +133,12 @@ public class Main extends Activity {
             return false;
         });
         bar.addView(query,new LinearLayout.LayoutParams(0,-1,1));
-        TextView star=action("☆",v->openLibrary());
+        star=action("☆",v->openLibrary());
         star.setContentDescription("我的收藏夹");
         star.setTooltipText("我的收藏夹");
         star.setTextSize(26);
         bar.addView(star,dp(48),dp(48));
-        View go=new View(this){
+        go=new View(this){
             protected void onDraw(Canvas c){
                 Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
                 p.setColor(Color.WHITE);
@@ -97,10 +150,10 @@ public class Main extends Activity {
             }
         };
         go.setWillNotDraw(false);
-        go.setBackground(pill(night?0xff315675:0xff176da7));
         go.setContentDescription("搜索");
         go.setOnClickListener(v->submit());
         bar.addView(go,dp(46),dp(46));
+        paintHome();
         home.setFocusableInTouchMode(true);
         home.requestFocus();
         home.setOnClickListener(v->dismissKeyboard());
@@ -190,6 +243,9 @@ public class Main extends Activity {
         web.getSettings().setUseWideViewPort(true);
         web.getSettings().setLoadWithOverviewMode(true);
         web.setWebViewClient(new WebViewClient(){
+            @Override public void onPageCommitVisible(WebView v,String url){styleSearch(v);}
+            @Override public void onPageFinished(WebView v,String url){styleSearch(v);}
+            @Override public void doUpdateVisitedHistory(WebView v,String url,boolean reload){styleSearch(v);}
             public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest request){
                 Uri u=request.getUrl();
                 if(login && request.isForMainFrame() && "www.bilibili.com".equals(u.getHost()) && "/".equals(u.getPath())){
@@ -202,7 +258,7 @@ public class Main extends Activity {
             }
         });
         web.setWebChromeClient(new WebChromeClient(){
-            public void onProgressChanged(WebView v,int n){progress.setProgress(n==100?0:n);}
+            public void onProgressChanged(WebView v,int n){progress.setProgress(n==100?0:n);if(n>=35 && n<85)styleSearch(v);}
             public void onShowCustomView(View v,CustomViewCallback cb){
                 if(full!=null || web==null){cb.onCustomViewHidden();return;}
                 full=v; exitVideo=cb;

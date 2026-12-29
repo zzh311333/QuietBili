@@ -1,0 +1,46 @@
+/* Only added to the Bilibili search document. Keep web controls and navigation intact. */
+.m-search .video-list .card-box {
+  display:grid!important; grid-template-columns:repeat(auto-fill,minmax(152px,1fr))!important;
+  gap:16px 12px!important; padding:12px!important; width:100%!important; box-sizing:border-box!important;
+}
+.m-search .video-list .card-box .v-card-single {
+  display:block!important; width:100%!important; padding:0!important; min-width:0!important; height:auto!important;
+}
+.m-search .video-list .v-card-single .card {display:block!important;width:100%!important;height:auto!important}
+.m-search .video-list .v-card-single .pic-box {
+  width:100%!important; height:auto!important; border-radius:10px!important;overflow:hidden!important;
+}
+.m-search .video-list .v-card-single .pic-box::before {display:block!important;content:"";padding-bottom:56.25%!important}
+.m-search .video-list .v-card-single .pic-box .duration {
+  font-size:11px!important;padding:2px 5px!important;border-radius:6px!important;background:#000b!important;color:white!important
+}
+.m-search .video-list .v-card-single .info {margin:7px 2px 0!important;width:auto!important;font-size:12px!important}
+.m-search .video-list .info .title {
+  font-size:14px!important;line-height:20px!important;height:40px!important;max-height:40px!important;
+  display:-webkit-box!important;-webkit-box-orient:vertical!important;-webkit-line-clamp:2!important;
+  white-space:normal!important;overflow:hidden!important;margin:0 0 4px!important;
+}
+.m-search .video-list .info .author,.m-search .video-list .info .count {
+  font-size:12px!important;line-height:17px!important;white-space:nowrap!important;overflow:hidden!important;
+  margin:0 0 2px!important;
+}
+html[data-quiet-night] {color-scheme:dark!important;--bg1:#101c2b;--bg2:#1b2a40;--text1:#e4edf7;--text2:#b7c7d9;--text3:#a4b6cc}
+html[data-quiet-night],html[data-quiet-night] body,
+html[data-quiet-night] :is(#app,#biliApp,.m-search,.m-search-search-bar,.m-search-result,.tabs,.result-panel,.order-tabs,.list-view-wrap-v2,.video-list,.card-box,.v-card-single,.card,.info,.search-header,.search-content,.search-page,.search-layout,.bili-header,.bili-header__bar,.search-panel,.search-input-wrap,.m-footer) {
+  background-color:#101c2b!important;color:#e4edf7!important;border-color:#2e4056!important;
+}
+html[data-quiet-night] .m-search :is(div,section,ul,li,header,nav,p,h2,a,span,button,input) {
+  color:#cfdeed!important;border-color:#2e4056!important;background-color:transparent!important;
+}
+html[data-quiet-night] .m-search :is(.m-search-search-bar,.tabs,.order-tabs,.result-panel,.search-suggest,.suggest-list,.search-history,.search-panel,.list-scroll-content-wrap) {
+  background-color:#101c2b!important;
+}
+html[data-quiet-night] .m-search :is(.input-area,.pic-box,.b-img,.single-card-skeleton,.m1,.m2,.p1,.p2,.p3) {
+  background-color:#1f3249!important;color:#e4edf7!important;
+}
+html[data-quiet-night] .m-search :is(.keyword,.cancel,.on,.active,.on span,em,.title em) {color:#ff99bb!important}
+html[data-quiet-night] .m-search :is(.author,.count,.count span,.author span,.iconfont) {color:#a4b6cc!important}
+html[data-quiet-night] .m-search .card .info .title {color:#e4edf7!important}
+html[data-quiet-night] .m-search .pic-box .duration {background:#000b!important;color:#fff!important}
+html[data-quiet-night] .m-search svg {fill:currentColor!important}
+html[data-quiet-night] :is(.bili-video-card__info--tit a,.bili-video-card__info--author,.search-input-el,.search-input,.search-tabs) {color:#dbe8f7!important;background-color:#101c2b!important}
