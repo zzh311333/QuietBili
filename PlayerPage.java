@@ -35,14 +35,20 @@ final class PlayerPage extends LinearLayout {
     final Handler ui = new Handler(Looper.getMainLooper());
 
     // Layout views
+    final LinearLayout leftPane;
     final FrameLayout videoBox;
     final TextureView textureView;
     final DanmakuView danmakuView;
     final TextView subtitleView;
+    final LinearLayout audioOnlyOverlay;
+    final ImageView audioCoverView;
+    final TextView audioTitleView;
+    final TextView audioPlayBtn;
     final ProgressBar spinner;
     final FrameLayout controlsOverlay;
     final LinearLayout topBar;
     final TextView topTitle;
+    final TextView listenTopBtn;
     final TextView playPauseBtn;
     final TextView timeLabel;
     final SeekBar seekBar;
@@ -56,9 +62,10 @@ final class PlayerPage extends LinearLayout {
     final TextView errorOverlay;
     final TextView gestureBadge;
     final SharedPreferences prefs;
+    final Covers coverLoader = new Covers();
 
     final LinearLayout engageBar;
-    final TextView likeBtn, commentBtn, shareBtn, favBtn;
+    final TextView likeBtn, commentBtn, shareBtn, favBtn, listenEngageBtn;
     final ScrollView infoScroll;
     final LinearLayout infoBody;
     final TextView fullTitleView, authorView, viewsView, descView;
@@ -90,7 +97,13 @@ final class PlayerPage extends LinearLayout {
     int currentEpisodeIndex;
     List<EpisodeItem> episodes = new ArrayList<>();
     int currentQn;
+    String currentTitle = "";
+    String currentAuthor = "";
+    String currentCoverUrl = "";
     float playbackSpeed = 1.0f;
+    float activeVideoRate = 1.0f;
+    boolean audioOnlyMode;
+    boolean splitLandscape;
     boolean isLiked;
     boolean isFavoured;
     long likeCount;
@@ -155,6 +168,10 @@ final class PlayerPage extends LinearLayout {
         setOrientation(VERTICAL);
         setBackgroundColor(0xff0d0d0d);
 
+        leftPane = new LinearLayout(a);
+        leftPane.setOrientation(VERTICAL);
+        leftPane.setBackgroundColor(0xff000000);
+
         // --- Video Box ---
         videoBox = new FrameLayout(a) {
             @Override
@@ -164,6 +181,11 @@ final class PlayerPage extends LinearLayout {
                 } else {
                     int width = MeasureSpec.getSize(w);
                     int height = width * 9 / 16;
+                    int screenH = getResources().getDisplayMetrics().heightPixels;
+                    int maxH = splitLandscape
+                        ? Math.max(app.dp(180), screenH - app.dp(72))
+                        : Math.max(app.dp(180), Math.round(screenH * 0.52f));
+                    height = Math.min(height, maxH);
                     super.onMeasure(
                         MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
                         MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY)
@@ -227,6 +249,65 @@ final class PlayerPage extends LinearLayout {
         subLp.bottomMargin = a.dp(74);
         videoBox.addView(subtitleView, subLp);
 
+        // --- Audio-only (听视频) Overlay ---
+        audioOnlyOverlay = new LinearLayout(a);
+        audioOnlyOverlay.setOrientation(VERTICAL);
+        audioOnlyOverlay.setGravity(Gravity.CENTER);
+        audioOnlyOverlay.setBackgroundColor(0xff12161f);
+        audioOnlyOverlay.setPadding(a.dp(16), a.dp(12), a.dp(16), a.dp(12));
+        audioOnlyOverlay.setVisibility(GONE);
+
+        LinearLayout audioTop = new LinearLayout(a);
+        audioTop.setGravity(Gravity.CENTER_VERTICAL);
+        audioCoverView = new ImageView(a);
+        audioCoverView.setImageResource(R.drawable.moon_tv);
+        audioCoverView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        audioCoverView.setBackground(pill(0xff1d2638, a.dp(8)));
+        audioCoverView.setClipToOutline(true);
+        audioTop.addView(audioCoverView, a.dp(88), a.dp(50));
+
+        LinearLayout audioMeta = new LinearLayout(a);
+        audioMeta.setOrientation(VERTICAL);
+        audioMeta.setPadding(a.dp(12), 0, 0, 0);
+        audioTitleView = new TextView(a);
+        audioTitleView.setText(initialTitle == null ? bvid : initialTitle);
+        audioTitleView.setTextColor(0xffffffff);
+        audioTitleView.setTextSize(14);
+        audioTitleView.setMaxLines(2);
+        audioTitleView.setEllipsize(TextUtils.TruncateAt.END);
+        audioMeta.addView(audioTitleView, -1, -2);
+
+        TextView audioHint = new TextView(a);
+        audioHint.setText("🎧 听视频模式 · 息屏/后台可继续播放");
+        audioHint.setTextColor(PINK);
+        audioHint.setTextSize(11);
+        audioHint.setPadding(0, a.dp(4), 0, 0);
+        audioMeta.addView(audioHint, -1, -2);
+        audioTop.addView(audioMeta, new LayoutParams(0, -2, 1));
+        audioOnlyOverlay.addView(audioTop, -1, -2);
+
+        LinearLayout audioBtns = new LinearLayout(a);
+        audioBtns.setGravity(Gravity.CENTER);
+        audioBtns.setPadding(0, a.dp(12), 0, 0);
+        audioBtns.addView(makeControlPill("⏪ 15s", v -> seekTo(Math.max(0, getCurrentPosMs() - 15000))), -2, -2);
+
+        audioPlayBtn = makeControlPill("❚❚ 暂停", v -> togglePlayPause());
+        LayoutParams apbLp = new LayoutParams(-2, -2);
+        apbLp.leftMargin = a.dp(10);
+        apbLp.rightMargin = a.dp(10);
+        audioBtns.addView(audioPlayBtn, apbLp);
+
+        audioBtns.addView(makeControlPill("15s ⏩", v -> seekTo(Math.min(durationMs, getCurrentPosMs() + 15000))), -2, -2);
+
+        TextView backToVideoBtn = makeControlPill("切回视频", v -> exitAudioOnlyMode());
+        backToVideoBtn.setTextColor(PINK);
+        LayoutParams btvLp = new LayoutParams(-2, -2);
+        btvLp.leftMargin = a.dp(10);
+        audioBtns.addView(backToVideoBtn, btvLp);
+        audioOnlyOverlay.addView(audioBtns, -1, -2);
+
+        videoBox.addView(audioOnlyOverlay, new FrameLayout.LayoutParams(-1, -1));
+
         spinner = new ProgressBar(a);
         videoBox.addView(spinner, new FrameLayout.LayoutParams(a.dp(40), a.dp(40), Gravity.CENTER));
 
@@ -269,6 +350,10 @@ final class PlayerPage extends LinearLayout {
         topTitle.setSingleLine();
         topTitle.setEllipsize(TextUtils.TruncateAt.END);
         topBar.addView(topTitle, new LayoutParams(0, -2, 1));
+
+        listenTopBtn = makeHeaderText("🎧 听视频", 12, v -> toggleAudioOnlyMode());
+        listenTopBtn.setTextColor(0xeeffffff);
+        topBar.addView(listenTopBtn, a.dp(66), a.dp(40));
 
         TextView extBtn = makeHeaderText("浏览器", 12, v -> {
             try {
@@ -482,22 +567,25 @@ final class PlayerPage extends LinearLayout {
             }
             return true;
         });
-        addView(videoBox, -1, -2);
+        leftPane.addView(videoBox, -1, -2);
 
         // --- Engagement Bar ---
         engageBar = new LinearLayout(a);
         engageBar.setBackgroundColor(0xff1a1a1a);
         engageBar.setGravity(Gravity.CENTER_VERTICAL);
-        engageBar.setPadding(a.dp(8), a.dp(10), a.dp(8), a.dp(10));
+        engageBar.setPadding(a.dp(6), a.dp(10), a.dp(6), a.dp(10));
         likeBtn = makeEngageItem("👍 0", v -> toggleLike());
         commentBtn = makeEngageItem("💬 0", v -> toggleComments());
         shareBtn = makeEngageItem("↗ 分享", v -> copyLink());
         favBtn = makeEngageItem("☆ 0", v -> openFavDialog());
+        listenEngageBtn = makeEngageItem("🎧 听视频", v -> toggleAudioOnlyMode());
         engageBar.addView(likeBtn, new LayoutParams(0, -2, 1));
         engageBar.addView(commentBtn, new LayoutParams(0, -2, 1));
         engageBar.addView(shareBtn, new LayoutParams(0, -2, 1));
         engageBar.addView(favBtn, new LayoutParams(0, -2, 1));
-        addView(engageBar, -1, -2);
+        engageBar.addView(listenEngageBtn, new LayoutParams(0, -2, 1));
+        leftPane.addView(engageBar, -1, -2);
+        addView(leftPane, -1, -2);
 
         // --- Video Info Scroll ---
         infoScroll = new ScrollView(a);
@@ -603,8 +691,48 @@ final class PlayerPage extends LinearLayout {
         infoScroll.addView(infoBody);
         addView(infoScroll, new LayoutParams(-1, 0, 1));
 
-        ui.postDelayed(tickTask, 400);
+        updateResponsiveLayout();
+        ui.postDelayed(tickTask, 250);
         loadVideoInfo();
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (w != oldw || h != oldh) {
+            post(this::updateResponsiveLayout);
+        }
+    }
+
+    void updateResponsiveLayout() {
+        int w = getWidth() > 0 ? getWidth() : getResources().getDisplayMetrics().widthPixels;
+        int h = getHeight() > 0 ? getHeight() : getResources().getDisplayMetrics().heightPixels;
+        boolean wantSplit = !fullscreen && w > h && w >= app.dp(560);
+        splitLandscape = wantSplit;
+
+        if (fullscreen) {
+            setOrientation(VERTICAL);
+            engageBar.setVisibility(GONE);
+            infoScroll.setVisibility(GONE);
+            leftPane.setLayoutParams(new LayoutParams(-1, 0, 1));
+            videoBox.setLayoutParams(new LayoutParams(-1, 0, 1));
+        } else if (wantSplit) {
+            setOrientation(HORIZONTAL);
+            engageBar.setVisibility(VISIBLE);
+            infoScroll.setVisibility(VISIBLE);
+            leftPane.setLayoutParams(new LayoutParams(0, -1, 1.55f));
+            videoBox.setLayoutParams(new LayoutParams(-1, -2));
+            infoScroll.setLayoutParams(new LayoutParams(0, -1, 1.0f));
+        } else {
+            setOrientation(VERTICAL);
+            engageBar.setVisibility(VISIBLE);
+            infoScroll.setVisibility(VISIBLE);
+            leftPane.setLayoutParams(new LayoutParams(-1, -2));
+            videoBox.setLayoutParams(new LayoutParams(-1, -2));
+            infoScroll.setLayoutParams(new LayoutParams(-1, 0, 1));
+        }
+        videoBox.requestLayout();
+        videoBox.post(this::fitTexture);
     }
 
     private GradientDrawable pill(int color, int radius) {
@@ -700,18 +828,25 @@ final class PlayerPage extends LinearLayout {
                 JSONObject info = app.api.getVideoInfo(bvid);
                 long vAid = info.optLong("aid");
                 long vCid = info.optLong("cid");
-                boolean liked = app.api.hasLiked(bvid);
-                boolean fav = app.api.hasFavoured(vAid);
                 app.runOnUiThread(() -> {
                     if (released || token != generation) return;
                     aid = vAid;
                     currentCid = vCid;
-                    isLiked = liked;
-                    isFavoured = fav;
                     bindVideoInfo(info);
                     loadStream(currentCid, 0, 0, false);
                     loadCidExtras(currentCid);
                 });
+                // Fetch like/fav status asynchronously so it NEVER delays video playback!
+                new Thread(() -> {
+                    boolean liked = app.api.hasLiked(bvid);
+                    boolean fav = app.api.hasFavoured(vAid);
+                    app.runOnUiThread(() -> {
+                        if (released || aid != vAid) return;
+                        isLiked = liked;
+                        isFavoured = fav;
+                        refreshEngageBar();
+                    });
+                }).start();
             } catch (Exception e) {
                 final String msg = e.getMessage() != null ? e.getMessage() : "加载视频失败";
                 app.runOnUiThread(() -> {
@@ -725,12 +860,22 @@ final class PlayerPage extends LinearLayout {
 
     private void bindVideoInfo(JSONObject info) {
         String title = info.optString("title", bvid);
+        currentTitle = title;
         topTitle.setText(title);
         fullTitleView.setText(title);
+        audioTitleView.setText(title);
 
         JSONObject owner = info.optJSONObject("owner");
         String uname = owner != null ? owner.optString("name", "未知 UP 主") : "未知 UP 主";
+        currentAuthor = uname;
         authorView.setText("● " + uname);
+
+        currentCoverUrl = info.optString("pic", "");
+        if (!currentCoverUrl.isEmpty()) {
+            coverLoader.load(currentCoverUrl, bmp -> app.runOnUiThread(() -> {
+                if (!released) audioCoverView.setImageBitmap(bmp);
+            }));
+        }
 
         JSONObject stat = info.optJSONObject("stat");
         long views = stat != null ? stat.optLong("view", 0) : 0;
@@ -972,62 +1117,55 @@ final class PlayerPage extends LinearLayout {
             .build();
 
         try {
-            final MediaPlayer vp = new MediaPlayer();
-            videoPlayer = vp;
-            vp.setAudioAttributes(attrs);
-            if (surface != null) vp.setSurface(surface);
-            vp.setDataSource(app, Uri.parse(bundle.videoUrl), headers);
-            vp.setOnVideoSizeChangedListener((mp, w, h) -> {
-                if (w > 0 && h > 0) {
-                    videoWidth = w;
-                    videoHeight = h;
-                    fitTexture();
-                }
-            });
-            vp.setOnBufferingUpdateListener((mp, percent) -> {
-                if (durationMs > 0) {
-                    seekBar.setSecondaryProgress(durationMs * percent / 100);
-                }
-            });
-            vp.setOnInfoListener((mp, what, extra) -> {
-                if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) {
-                    videoBuffering = true;
-                    onBufferingChanged();
-                } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) {
-                    videoBuffering = false;
-                    onBufferingChanged();
-                }
-                return false;
-            });
-            vp.setOnPreparedListener(mp -> {
-                if (released || token != generation) return;
+            boolean skipVideoForListen = audioOnlyMode && bundle.isDash && bundle.audioUrl != null;
+            if (!skipVideoForListen) {
+                final MediaPlayer vp = new MediaPlayer();
+                videoPlayer = vp;
+                vp.setAudioAttributes(attrs);
+                if (!audioOnlyMode && surface != null) vp.setSurface(surface);
+                vp.setDataSource(app, Uri.parse(bundle.videoUrl), headers);
+                vp.setOnVideoSizeChangedListener((mp, w, h) -> {
+                    if (w > 0 && h > 0) {
+                        videoWidth = w;
+                        videoHeight = h;
+                        fitTexture();
+                    }
+                });
+                vp.setOnBufferingUpdateListener((mp, percent) -> {
+                    if (durationMs > 0) {
+                        seekBar.setSecondaryProgress(durationMs * percent / 100);
+                    }
+                });
+                vp.setOnInfoListener((mp, what, extra) -> {
+                    if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) {
+                        videoBuffering = true;
+                        onBufferingChanged();
+                    } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) {
+                        videoBuffering = false;
+                        onBufferingChanged();
+                    }
+                    return false;
+                });
+                vp.setOnPreparedListener(mp -> {
+                    if (released || token != generation) return;
+                    videoPrepared = true;
+                    maybeStartBoth(seekToMs);
+                });
+                vp.setOnCompletionListener(mp -> onPlaybackCompleted(token));
+                vp.setOnErrorListener((mp, what, extra) -> {
+                    if (released || token != generation) return true;
+                    if (allowMp4Fallback) {
+                        loadStream(currentCid, currentQn, seekToMs, true);
+                    } else {
+                        spinner.setVisibility(GONE);
+                        showError("播放出错 (" + what + ")，点击重试");
+                    }
+                    return true;
+                });
+                vp.prepareAsync();
+            } else {
                 videoPrepared = true;
-                maybeStartBoth(seekToMs);
-            });
-            vp.setOnCompletionListener(mp -> {
-                if (released || token != generation) return;
-                if (audioPlayer != null) {
-                    try { audioPlayer.pause(); } catch (Exception ignored) {}
-                }
-                if (currentEpisodeIndex + 1 < episodes.size()) {
-                    switchEpisodeByIndex(currentEpisodeIndex + 1);
-                    return;
-                }
-                userWantsPlay = false;
-                playPauseBtn.setText("▶");
-                setControlsVisible(true);
-            });
-            vp.setOnErrorListener((mp, what, extra) -> {
-                if (released || token != generation) return true;
-                if (allowMp4Fallback) {
-                    loadStream(currentCid, currentQn, seekToMs, true);
-                } else {
-                    spinner.setVisibility(GONE);
-                    showError("播放出错 (" + what + ")，点击重试");
-                }
-                return true;
-            });
-            vp.prepareAsync();
+            }
 
             if (bundle.isDash && bundle.audioUrl != null) {
                 final MediaPlayer ap = new MediaPlayer();
@@ -1049,6 +1187,12 @@ final class PlayerPage extends LinearLayout {
                     audioPrepared = true;
                     maybeStartBoth(seekToMs);
                 });
+                if (skipVideoForListen) {
+                    ap.setOnCompletionListener(mp -> onPlaybackCompleted(token));
+                    ap.setOnBufferingUpdateListener((mp, percent) -> {
+                        if (durationMs > 0) seekBar.setSecondaryProgress(durationMs * percent / 100);
+                    });
+                }
                 ap.setOnErrorListener((mp, what, extra) -> {
                     if (released || token != generation) return true;
                     if (allowMp4Fallback) {
@@ -1070,24 +1214,44 @@ final class PlayerPage extends LinearLayout {
         }
     }
 
+    private void onPlaybackCompleted(int token) {
+        if (released || token != generation) return;
+        if (audioPlayer != null) {
+            try { audioPlayer.pause(); } catch (Exception ignored) {}
+        }
+        if (currentEpisodeIndex + 1 < episodes.size()) {
+            switchEpisodeByIndex(currentEpisodeIndex + 1);
+            return;
+        }
+        userWantsPlay = false;
+        updatePlayStateUi(false);
+        setControlsVisible(true);
+    }
+
     private void maybeStartBoth(int seekToMs) {
-        if (!videoPrepared || !audioPrepared || videoPlayer == null) return;
+        if (!videoPrepared || !audioPrepared) return;
+        MediaPlayer primary = videoPlayer != null ? videoPlayer : audioPlayer;
+        if (primary == null) return;
         spinner.setVisibility(GONE);
-        durationMs = Math.max(0, videoPlayer.getDuration());
+        durationMs = Math.max(0, primary.getDuration());
         seekBar.setMax(Math.max(1, durationMs));
         if (seekToMs > 1000 && seekToMs < durationMs - 1000) {
-            try { videoPlayer.seekTo(seekToMs); } catch (Exception ignored) {}
+            if (videoPlayer != null) {
+                try { videoPlayer.seekTo(seekToMs); } catch (Exception ignored) {}
+            }
             if (audioPlayer != null) {
                 try { audioPlayer.seekTo(seekToMs); } catch (Exception ignored) {}
             }
         }
         applySpeed(playbackSpeed);
         if (userWantsPlay) {
-            try { videoPlayer.start(); } catch (Exception ignored) {}
+            if (videoPlayer != null) {
+                try { videoPlayer.start(); } catch (Exception ignored) {}
+            }
             if (audioPlayer != null) {
                 try { audioPlayer.start(); } catch (Exception ignored) {}
             }
-            playPauseBtn.setText("❚❚");
+            updatePlayStateUi(true);
             scheduleHideControls();
         }
     }
@@ -1104,10 +1268,11 @@ final class PlayerPage extends LinearLayout {
                 try { audioPlayer.pause(); } catch (Exception ignored) {}
             }
         } else if (userWantsPlay) {
+            // Only hard-seek on major drift (> 2.5s); small drift is smoothed by rate micro-sync!
             if (videoPlayer != null && audioPlayer != null) {
                 try {
                     int aPos = audioPlayer.getCurrentPosition();
-                    if (Math.abs(videoPlayer.getCurrentPosition() - aPos) > 250) {
+                    if (Math.abs(videoPlayer.getCurrentPosition() - aPos) > 2500) {
                         videoPlayer.seekTo(aPos);
                     }
                 } catch (Exception ignored) {}
@@ -1123,10 +1288,10 @@ final class PlayerPage extends LinearLayout {
 
     private boolean isPlaying() {
         try {
-            return videoPlayer != null && videoPlayer.isPlaying();
-        } catch (Exception e) {
-            return false;
-        }
+            if (audioPlayer != null && audioPrepared && audioPlayer.isPlaying()) return true;
+            if (videoPlayer != null && videoPrepared && videoPlayer.isPlaying()) return true;
+        } catch (Exception ignored) {}
+        return false;
     }
 
     private int getCurrentPosMs() {
@@ -1137,30 +1302,44 @@ final class PlayerPage extends LinearLayout {
         return 0;
     }
 
+    private void updatePlayStateUi(boolean playing) {
+        playPauseBtn.setText(playing ? "❚❚" : "▶");
+        audioPlayBtn.setText(playing ? "❚❚ 暂停" : "▶ 播放");
+        if (audioOnlyMode) {
+            AudioService.startOrUpdate(app, currentTitle, currentAuthor, playing);
+        }
+    }
+
     private void togglePlayPause() {
-        if (!videoPrepared || !audioPrepared || videoPlayer == null) return;
+        if (!videoPrepared || !audioPrepared || (videoPlayer == null && audioPlayer == null)) return;
         if (isPlaying()) {
             userWantsPlay = false;
-            try { videoPlayer.pause(); } catch (Exception ignored) {}
+            if (videoPlayer != null) {
+                try { videoPlayer.pause(); } catch (Exception ignored) {}
+            }
             if (audioPlayer != null) {
                 try { audioPlayer.pause(); } catch (Exception ignored) {}
             }
-            playPauseBtn.setText("▶");
+            updatePlayStateUi(false);
             ui.removeCallbacks(hideControlsTask);
         } else {
             userWantsPlay = true;
-            try { videoPlayer.start(); } catch (Exception ignored) {}
+            if (videoPlayer != null) {
+                try { videoPlayer.start(); } catch (Exception ignored) {}
+            }
             if (audioPlayer != null) {
                 try { audioPlayer.start(); } catch (Exception ignored) {}
             }
-            playPauseBtn.setText("❚❚");
+            updatePlayStateUi(true);
             scheduleHideControls();
         }
     }
 
     private void seekTo(int ms) {
-        if (!videoPrepared || videoPlayer == null) return;
-        try { videoPlayer.seekTo(ms); } catch (Exception ignored) {}
+        if (!videoPrepared && !audioPrepared) return;
+        if (videoPlayer != null && videoPrepared) {
+            try { videoPlayer.seekTo(ms); } catch (Exception ignored) {}
+        }
         if (audioPlayer != null && audioPrepared) {
             try { audioPlayer.seekTo(ms); } catch (Exception ignored) {}
         }
@@ -1188,6 +1367,7 @@ final class PlayerPage extends LinearLayout {
 
     private void applySpeed(float speed, boolean updateButton) {
         playbackSpeed = speed;
+        activeVideoRate = speed;
         if (updateButton) speedBtn.setText(formatSpeed(speed));
         boolean failed = false;
         if (videoPlayer != null && videoPrepared) {
@@ -1217,24 +1397,131 @@ final class PlayerPage extends LinearLayout {
         }
     }
 
+    private void setVideoMicroRate(float targetRate) {
+        if (videoPlayer == null || !videoPrepared) return;
+        if (Math.abs(targetRate - activeVideoRate) < 0.005f) return;
+        try {
+            PlaybackParams p = videoPlayer.getPlaybackParams();
+            p.setSpeed(targetRate);
+            videoPlayer.setPlaybackParams(p);
+            activeVideoRate = targetRate;
+        } catch (Exception ignored) {}
+    }
+
     private void updateProgressAndSync() {
-        if (!videoPrepared || !audioPrepared || videoPlayer == null || userSeeking) return;
+        if (!videoPrepared || !audioPrepared || (videoPlayer == null && audioPlayer == null) || userSeeking) return;
         try {
             int pos = audioPlayer != null ? audioPlayer.getCurrentPosition() : videoPlayer.getCurrentPosition();
             if (durationMs > 0) {
                 seekBar.setProgress(pos);
                 timeLabel.setText(BiliApi.formatMs(pos) + " / " + BiliApi.formatMs(durationMs));
             }
-            boolean playingNow = videoPlayer.isPlaying();
-            danmakuView.syncPlayback(pos, playingNow, playbackSpeed);
-            updateSubtitleAt(pos);
-            if (audioPlayer != null && playingNow && audioPlayer.isPlaying()) {
-                int vPos = videoPlayer.getCurrentPosition();
-                if (Math.abs(vPos - pos) > 350) {
+            boolean playingNow = isPlaying();
+            if (!audioOnlyMode) {
+                danmakuView.syncPlayback(pos, playingNow, playbackSpeed);
+                updateSubtitleAt(pos);
+            }
+            // Smooth rate micro-sync instead of destructive seekTo() loops!
+            if (videoPlayer != null && audioPlayer != null && playingNow && videoPlayer.isPlaying() && audioPlayer.isPlaying()) {
+                int drift = videoPlayer.getCurrentPosition() - pos;
+                if (Math.abs(drift) > 2500) {
                     videoPlayer.seekTo(pos);
+                    setVideoMicroRate(playbackSpeed);
+                } else if (drift > 180) {
+                    setVideoMicroRate(Math.max(0.5f, playbackSpeed * 0.94f));
+                } else if (drift < -180) {
+                    setVideoMicroRate(playbackSpeed * 1.06f);
+                } else if (Math.abs(drift) < 80) {
+                    setVideoMicroRate(playbackSpeed);
                 }
             }
         } catch (Exception ignored) {}
+    }
+
+    // ---------- Listen Mode (听视频) ----------
+
+    boolean isAudioOnlyMode() {
+        return audioOnlyMode;
+    }
+
+    private void toggleAudioOnlyMode() {
+        if (audioOnlyMode) exitAudioOnlyMode();
+        else enterAudioOnlyMode();
+    }
+
+    private void enterAudioOnlyMode() {
+        if (audioOnlyMode) return;
+        if (fullscreen) setFullscreen(false);
+        audioOnlyMode = true;
+        textureView.setVisibility(INVISIBLE);
+        danmakuView.setVisibility(GONE);
+        subtitleView.setVisibility(GONE);
+        audioOnlyOverlay.setVisibility(VISIBLE);
+        listenTopBtn.setText("📺 看视频");
+        listenTopBtn.setTextColor(PINK);
+        listenEngageBtn.setText("📺 看视频");
+        listenEngageBtn.setTextColor(PINK);
+
+        if (audioPlayer != null && audioPrepared) {
+            // Release video decoder completely to save data/battery while audio keeps playing seamlessly!
+            if (videoPlayer != null) {
+                try { videoPlayer.stop(); } catch (Exception ignored) {}
+                try { videoPlayer.release(); } catch (Exception ignored) {}
+                videoPlayer = null;
+                videoPrepared = true;
+            }
+            audioPlayer.setOnCompletionListener(mp -> onPlaybackCompleted(generation));
+        } else if (videoPlayer != null) {
+            // Muxed MP4 fallback: detach surface so video rendering stops while audio keeps playing
+            try { videoPlayer.setSurface(null); } catch (Exception ignored) {}
+        }
+
+        AudioService.callback = new AudioService.Callback() {
+            @Override public void onToggleFromNotification() {
+                app.runOnUiThread(() -> { if (!released) togglePlayPause(); });
+            }
+            @Override public void onStopFromNotification() {
+                app.runOnUiThread(() -> {
+                    if (!released) {
+                        if (isPlaying()) togglePlayPause();
+                        exitAudioOnlyMode();
+                    }
+                });
+            }
+        };
+        AudioService.startOrUpdate(app, currentTitle, currentAuthor, isPlaying());
+        updatePlayStateUi(isPlaying());
+        Toast.makeText(app, "已进入听视频模式，息屏或切后台可继续播放", Toast.LENGTH_SHORT).show();
+    }
+
+    private void exitAudioOnlyMode() {
+        if (!audioOnlyMode) return;
+        audioOnlyMode = false;
+        AudioService.callback = null;
+        AudioService.stop(app);
+
+        audioOnlyOverlay.setVisibility(GONE);
+        textureView.setVisibility(VISIBLE);
+        danmakuView.setVisibility(VISIBLE);
+        listenTopBtn.setText("🎧 听视频");
+        listenTopBtn.setTextColor(0xeeffffff);
+        listenEngageBtn.setText("🎧 听视频");
+        listenEngageBtn.setTextColor(0xffcccccc);
+
+        int pos = getCurrentPosMs();
+        if (videoPlayer == null && currentCid > 0) {
+            // Reload video+audio DASH stream seamlessly at current audio position
+            if (lastDashPlayInfo != null) {
+                BiliApi.StreamBundle b = BiliApi.selectStreams(lastDashPlayInfo, currentQn > 0 ? currentQn : 80);
+                if (b != null) {
+                    startPlayers(b, pos, true);
+                    return;
+                }
+            }
+            loadStream(currentCid, currentQn, pos, false);
+        } else if (videoPlayer != null && surface != null) {
+            try { videoPlayer.setSurface(surface); } catch (Exception ignored) {}
+        }
     }
 
     // ---------- Subtitles & Danmaku ----------
@@ -1600,14 +1887,9 @@ final class PlayerPage extends LinearLayout {
     void setFullscreen(boolean enable) {
         if (fullscreen == enable) return;
         fullscreen = enable;
-        engageBar.setVisibility(enable ? GONE : VISIBLE);
-        infoScroll.setVisibility(enable ? GONE : VISIBLE);
         fullBtn.setText(enable ? "✕" : "⛶");
 
-        LayoutParams lp = (LayoutParams) videoBox.getLayoutParams();
         if (enable) {
-            lp.height = 0;
-            lp.weight = 1;
             app.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
             app.getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
@@ -1618,13 +1900,10 @@ final class PlayerPage extends LinearLayout {
                 | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
             );
         } else {
-            lp.height = LayoutParams.WRAP_CONTENT;
-            lp.weight = 0;
             app.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
             app.getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
         }
-        videoBox.setLayoutParams(lp);
-        videoBox.post(this::fitTexture);
+        updateResponsiveLayout();
     }
 
     // ---------- Engagement actions ----------
@@ -1770,7 +2049,7 @@ final class PlayerPage extends LinearLayout {
     // ---------- Lifecycle ----------
 
     void onHostPause() {
-        if (isPlaying()) {
+        if (!audioOnlyMode && isPlaying()) {
             togglePlayPause();
         }
     }
@@ -1788,6 +2067,12 @@ final class PlayerPage extends LinearLayout {
         generation++;
         ui.removeCallbacks(tickTask);
         ui.removeCallbacks(hideControlsTask);
+        coverLoader.close();
+        if (audioOnlyMode) {
+            audioOnlyMode = false;
+            AudioService.callback = null;
+            AudioService.stop(app);
+        }
         if (fullscreen) setFullscreen(false);
         releasePlayers();
         if (surface != null) {

@@ -31,14 +31,14 @@ final class BiliApi {
     };
 
     private static final int[] AUTO_QUALITY_PRIORITY = {
-        120, // 4K
-        116, // 1080P 60FPS
-        112, // 1080P 高码率
-        80,  // 1080P
-        74,  // 720P 60FPS
+        80,  // 1080P（移动端/平板流畅优先）
         64,  // 720P
+        112, // 1080P 高码率
+        116, // 1080P 60FPS
+        74,  // 720P 60FPS
         32,  // 480P
-        16   // 360P
+        16,  // 360P
+        120  // 4K
     };
 
     private final SharedPreferences prefs;
@@ -166,6 +166,12 @@ final class BiliApi {
         } catch (UnsupportedEncodingException e) {
             return s;
         }
+    }
+
+    void prewarmWbi() {
+        new Thread(() -> {
+            try { fetchWbiKeys(false); } catch (Exception ignored) {}
+        }).start();
     }
 
     private synchronized void fetchWbiKeys(boolean forceRefresh) throws IOException, JSONException {
@@ -441,15 +447,39 @@ final class BiliApi {
         return 0;
     }
 
+    private static boolean isSlowPcdn(String url) {
+        if (url == null || url.isEmpty()) return true;
+        String lower = url.toLowerCase(Locale.ROOT);
+        return lower.contains(".mcdn.") || lower.contains("szbdyd.com") || lower.contains(".pcdn.");
+    }
+
+    private static String normalizeStreamUrl(String url) {
+        if (url == null) return "";
+        if (url.startsWith("//")) return "https:" + url;
+        if (url.startsWith("http://")) return "https://" + url.substring(7);
+        return url;
+    }
+
     private static String pickUrl(JSONObject stream) {
+        List<String> candidates = new ArrayList<>();
         String base = stream.optString("baseUrl", stream.optString("base_url", ""));
-        if (!base.isEmpty()) return base;
+        if (!base.isEmpty()) candidates.add(normalizeStreamUrl(base));
         JSONArray backups = stream.optJSONArray("backupUrl");
         if (backups == null) backups = stream.optJSONArray("backup_url");
-        if (backups != null && backups.length() > 0) {
-            return backups.optString(0, "");
+        if (backups != null) {
+            for (int i = 0; i < backups.length(); i++) {
+                String u = backups.optString(i, "");
+                if (!u.isEmpty()) candidates.add(normalizeStreamUrl(u));
+            }
         }
-        return "";
+        // Prefer official UPOS/mirror CDN over throttled MCDN/PCDN nodes
+        for (String u : candidates) {
+            if (!isSlowPcdn(u) && u.contains("upos-")) return u;
+        }
+        for (String u : candidates) {
+            if (!isSlowPcdn(u)) return u;
+        }
+        return candidates.isEmpty() ? "" : candidates.get(0);
     }
 
     static StreamBundle selectStreams(JSONObject playInfo, int targetQn) {

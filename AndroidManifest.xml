@@ -1,11 +1,15 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.quiet.bili" android:versionCode="9" android:versionName="2.2">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.quiet.bili" android:versionCode="10" android:versionName="2.3">
  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+ <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
  <application android:label="静哩" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:theme="@style/App" android:allowBackup="false" android:usesCleartextTraffic="false">
   <activity android:name=".Main" android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|keyboardHidden" android:windowSoftInputMode="adjustResize|stateAlwaysHidden" android:exported="true" android:launchMode="singleTask" android:enableOnBackInvokedCallback="false">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
   </activity>
+  <service android:name=".AudioService" android:exported="false" android:foregroundServiceType="mediaPlayback"/>
  </application>
 </manifest>
 

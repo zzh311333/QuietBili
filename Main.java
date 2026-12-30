@@ -50,6 +50,7 @@ public class Main extends Activity {
     @Override
     public void onConfigurationChanged(android.content.res.Configuration config) {
         super.onConfigurationChanged(config);
+        if (playerPage != null) playerPage.post(() -> { if (playerPage != null) playerPage.updateResponsiveLayout(); });
         boolean dark = (config.uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
             == android.content.res.Configuration.UI_MODE_NIGHT_YES;
         if (night == dark) return;
@@ -90,6 +91,7 @@ public class Main extends Activity {
     public void onCreate(Bundle b) {
         super.onCreate(b);
         api = new BiliApi(this);
+        api.prewarmWbi();
         night = (getResources().getConfiguration().uiMode & 48) == 32;
         if (android.os.Build.VERSION.SDK_INT >= 29) getWindow().getDecorView().setForceDarkAllowed(false);
         root = new FrameLayout(this);
@@ -381,6 +383,7 @@ public class Main extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (playerPage != null && playerPage.isAudioOnlyMode()) return;
         reset();
     }
 
