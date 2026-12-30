@@ -10,9 +10,14 @@ import android.content.pm.ActivityInfo;
 import android.graphics.Color;
 import android.graphics.SurfaceTexture;
 import android.graphics.drawable.GradientDrawable;
-import android.media.AudioAttributes;
-import android.media.MediaPlayer;
-import android.media.PlaybackParams;
+import androidx.media3.common.C;
+import androidx.media3.common.Player;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.VideoSize;
+import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.*;
+import androidx.media3.exoplayer.source.*;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -101,7 +106,6 @@ final class PlayerPage extends LinearLayout {
     String currentAuthor = "";
     String currentCoverUrl = "";
     float playbackSpeed = 1.0f;
-    float activeVideoRate = 1.0f;
     boolean audioOnlyMode;
     boolean splitLandscape;
     boolean isLiked;
@@ -121,12 +125,7 @@ final class PlayerPage extends LinearLayout {
 
     // Playback state
     Surface surface;
-    MediaPlayer videoPlayer;
-    MediaPlayer audioPlayer;
-    boolean videoPrepared;
-    boolean audioPrepared;
-    boolean videoBuffering;
-    boolean audioBuffering;
+    boolean prepared;
     boolean userWantsPlay = true;
     boolean userSeeking;
     boolean controlsVisible = true;
@@ -145,7 +144,7 @@ final class PlayerPage extends LinearLayout {
     volatile boolean released;
 
     private final Runnable hideControlsTask = () -> {
-        if (!released && userWantsPlay && videoPlayer != null && isPlaying()) {
+        if (!released && userWantsPlay && isPlaying()) {
             setControlsVisible(false);
         }
     };
@@ -207,9 +206,7 @@ final class PlayerPage extends LinearLayout {
             @Override
             public void onSurfaceTextureAvailable(SurfaceTexture st, int width, int height) {
                 surface = new Surface(st);
-                if (videoPlayer != null) {
-                    try { videoPlayer.setSurface(surface); } catch (Exception ignored) {}
-                }
+                if(engine!=null && !audioOnlyMode)engine.setVideoSurface(surface);
                 fitTexture();
             }
             @Override
@@ -218,9 +215,7 @@ final class PlayerPage extends LinearLayout {
             }
             @Override
             public boolean onSurfaceTextureDestroyed(SurfaceTexture st) {
-                if (videoPlayer != null) {
-                    try { videoPlayer.setSurface(null); } catch (Exception ignored) {}
-                }
+                if(engine!=null)engine.clearVideoSurface();
                 if (surface != null) {
                     surface.release();
                     surface = null;
@@ -320,7 +315,9 @@ final class PlayerPage extends LinearLayout {
         errorOverlay.setVisibility(GONE);
         errorOverlay.setOnClickListener(v -> {
             errorOverlay.setVisibility(GONE);
-            loadStream(currentCid, currentQn, getCurrentPosMs(), false);
+            userWantsPlay=true;
+            if(currentCid<=0)loadVideoInfo();
+            else loadStream(currentCid,currentQn,getCurrentPosMs(),false);
         });
         videoBox.addView(errorOverlay, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
 
@@ -503,7 +500,7 @@ final class PlayerPage extends LinearLayout {
             }
             @Override
             public void onLongPress(MotionEvent e) {
-                if (horizontalSeeking || !videoPrepared || !audioPrepared || !isPlaying()) return;
+                if (horizontalSeeking || !prepared || !isPlaying()) return;
                 speedBeforeLongPress = playbackSpeed;
                 longPressing = true;
                 float target = getLongPressSpeed();
@@ -518,7 +515,7 @@ final class PlayerPage extends LinearLayout {
                 swipeStartX = event.getX();
                 swipeStartY = event.getY();
                 horizontalSeeking = false;
-            } else if (action == MotionEvent.ACTION_MOVE && !longPressing && videoPrepared && durationMs > 0) {
+            } else if (action == MotionEvent.ACTION_MOVE && !longPressing && prepared && durationMs > 0) {
                 float dx = event.getX() - swipeStartX;
                 float dy = event.getY() - swipeStartY;
                 if (!horizontalSeeking && Math.abs(dx) > touchSlop * 1.5f && Math.abs(dx) > Math.abs(dy) * 1.3f) {
@@ -651,6 +648,14 @@ final class PlayerPage extends LinearLayout {
         aeLp.leftMargin = a.dp(6);
         epHead.addView(allEpBtn, aeLp);
         episodeBox.addView(epHead, -1, -2);
+        Switch autoplay=new Switch(a);
+        autoplay.setText("自动连播下一集");
+        autoplay.setTextColor(0xffdddddd);
+        autoplay.setTextSize(13);
+        autoplay.setMinHeight(a.dp(44));
+        autoplay.setChecked(prefs.getBoolean("autoplay",false));
+        autoplay.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("autoplay",on).apply());
+        episodeBox.addView(autoplay,-1,-2);
 
         episodeScroll = new HorizontalScrollView(a);
         episodeScroll.setHorizontalScrollBarEnabled(false);
@@ -803,7 +808,7 @@ final class PlayerPage extends LinearLayout {
 
     private void setControlsVisible(boolean visible) {
         controlsVisible = visible;
-        controlsOverlay.setVisibility(visible ? VISIBLE : GONE);
+        controlsOverlay.setVisibility(visible && !audioOnlyMode ? VISIBLE : GONE);
         if (!visible) ui.removeCallbacks(hideControlsTask);
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) subtitleView.getLayoutParams();
         int targetMargin = app.dp(visible ? 74 : 12);
@@ -828,13 +833,19 @@ final class PlayerPage extends LinearLayout {
                 JSONObject info = app.api.getVideoInfo(bvid);
                 long vAid = info.optLong("aid");
                 long vCid = info.optLong("cid");
+                if(vCid<=0)throw new java.io.IOException();
                 app.runOnUiThread(() -> {
                     if (released || token != generation) return;
                     aid = vAid;
                     currentCid = vCid;
+                    long saved=prefs.getLong(episodeKey(),0);
+                    JSONArray parts=info.optJSONArray("pages");
+                    if(parts!=null)for(int i=0;i<parts.length();i++){
+                        JSONObject part=parts.optJSONObject(i);
+                        if(saved>0 && part!=null && part.optLong("cid")==saved)currentCid=saved;
+                    }
                     bindVideoInfo(info);
-                    loadStream(currentCid, 0, 0, false);
-                    loadCidExtras(currentCid);
+                    resumeEpisode();
                 });
                 // Fetch like/fav status asynchronously so it NEVER delays video playback!
                 new Thread(() -> {
@@ -848,11 +859,10 @@ final class PlayerPage extends LinearLayout {
                     });
                 }).start();
             } catch (Exception e) {
-                final String msg = e.getMessage() != null ? e.getMessage() : "加载视频失败";
                 app.runOnUiThread(() -> {
                     if (released || token != generation) return;
                     spinner.setVisibility(GONE);
-                    showError(msg + "，点击重试");
+                    showError("视频信息加载失败，点击重试");
                 });
             }
         }).start();
@@ -902,9 +912,13 @@ final class PlayerPage extends LinearLayout {
                 String part = p.optString("part", "第" + (i + 1) + "集").trim();
                 if (part.isEmpty()) part = "第" + (i + 1) + "集";
                 int dur = p.optInt("duration", 0);
-                episodes.add(new EpisodeItem(i, pCid, part, dur));
-                if (pCid == currentCid) currentEpisodeIndex = i;
+                if(pCid<=0)continue;
+                if (pCid == currentCid) currentEpisodeIndex = episodes.size();
+                episodes.add(new EpisodeItem(episodes.size(),pCid,part,dur));
             }
+            if(episodes.isEmpty())return;
+            if(currentEpisodeIndex>=episodes.size())currentEpisodeIndex=0;
+            currentCid=episodes.get(currentEpisodeIndex).cid;
             episodeBox.setVisibility(VISIBLE);
             episodeBarBtn.setVisibility(VISIBLE);
             for (EpisodeItem ep : episodes) {
@@ -964,12 +978,16 @@ final class PlayerPage extends LinearLayout {
     private void switchEpisodeByIndex(int idx) {
         if (idx < 0 || idx >= episodes.size()) return;
         EpisodeItem ep = episodes.get(idx);
-        if (ep.cid == currentCid && idx == currentEpisodeIndex) return;
+        if (ep.cid == currentCid && idx == currentEpisodeIndex) {
+            if(finished)setPlaying(true);
+            return;
+        }
+        savePosition();
+        userWantsPlay=true;
         currentEpisodeIndex = idx;
         currentCid = ep.cid;
         paintEpisodeCards();
-        loadStream(currentCid, currentQn, 0, false);
-        loadCidExtras(currentCid);
+        resumeEpisode();
         Toast.makeText(app, "切换至 P" + (idx + 1) + " · " + ep.part, Toast.LENGTH_SHORT).show();
     }
 
@@ -1031,320 +1049,233 @@ final class PlayerPage extends LinearLayout {
         favBtn.setTextColor(isFavoured ? PINK : 0xffcccccc);
     }
 
-    private void loadStream(long cid, int targetQn, int seekToMs, boolean forceMp4) {
-        final int token = ++generation;
-        spinner.setVisibility(VISIBLE);
-        errorOverlay.setVisibility(GONE);
-        new Thread(() -> {
-            try {
-                BiliApi.StreamBundle bundle = null;
-                List<BiliApi.QualityOption> qList = new ArrayList<>();
-                JSONObject dashInfo = null;
+    private ExoPlayer engine;
+    private int pendingMs, recovery;
+    private long lastSave, playingSince;
+    private boolean finished;
+    private String positionKey(){return "position."+bvid+"."+currentCid;}
+    private String episodeKey(){return "episode."+bvid;}
 
-                if (!forceMp4) {
-                    try {
-                        dashInfo = app.api.getPlayUrlDash(bvid, cid, targetQn > 0 ? targetQn : 120);
-                        qList = BiliApi.extractQualities(dashInfo);
-                        int pickQn = targetQn > 0 ? targetQn : BiliApi.pickDefaultQuality(qList);
-                        bundle = BiliApi.selectStreams(dashInfo, pickQn);
-                    } catch (Exception ignored) {}
-                }
-
-                if (bundle == null) {
-                    JSONObject mp4Info = app.api.getPlayUrlMp4(bvid, cid, targetQn > 0 ? targetQn : 64);
-                    bundle = BiliApi.selectStreams(mp4Info, targetQn > 0 ? targetQn : 64);
-                }
-
-                if (bundle == null) throw new Exception("未获取到可播放的视频流");
-
-                final BiliApi.StreamBundle finalBundle = bundle;
-                final List<BiliApi.QualityOption> finalQs = qList;
-                final JSONObject finalDash = dashInfo;
-                app.runOnUiThread(() -> {
-                    if (released || token != generation) return;
-                    if (!finalQs.isEmpty()) {
-                        qualities = finalQs;
-                        lastDashPlayInfo = finalDash;
-                    }
-                    currentQn = finalBundle.qn;
-                    qualityBtn.setText(BiliApi.qualityName(currentQn));
-                    startPlayers(finalBundle, seekToMs, !forceMp4 && finalBundle.isDash);
-                });
-            } catch (Exception e) {
-                final String msg = e.getMessage() != null ? e.getMessage() : "获取播放地址失败";
-                app.runOnUiThread(() -> {
-                    if (released || token != generation) return;
-                    spinner.setVisibility(GONE);
-                    showError(msg + "，点击重试");
-                });
-            }
-        }).start();
+    void savePosition(){
+        if(currentCid<=0 || finished)return;
+        int pos=getCurrentPosMs();
+        prefs.edit().putLong(episodeKey(),currentCid).putInt(positionKey(),pos).apply();
+        lastSave=android.os.SystemClock.elapsedRealtime();
     }
 
-    private void showError(String msg) {
+    private void resumeEpisode(){
+        finished=false;
+        int length=episodes.isEmpty()?0:episodes.get(currentEpisodeIndex).durationSec*1000;
+        int pos=PlaybackPolicy.resume(prefs.getInt(positionKey(),0),length);
+        durationMs=0;
+        seekBar.setProgress(0);
+        seekBar.setSecondaryProgress(0);
+        lastDashPlayInfo=null;
+        qualities=new ArrayList<>();
+        if(pos>0)Toast.makeText(app,"继续播放 P"+(currentEpisodeIndex+1)+" · "+BiliApi.formatMs(pos),Toast.LENGTH_SHORT).show();
+        loadStream(currentCid,currentQn,pos,false);
+        loadCidExtras(currentCid);
+    }
+
+    private void loadStream(long cid,int target,int pos,boolean mp4){
+        recovery=0;
+        requestStream(cid,target,pos,mp4);
+    }
+
+    private void requestStream(long cid,int target,int pos,boolean mp4){
+        int token=++generation;
+        releasePlayers();
+        pendingMs=pos;
+        playingSince=0;
+        spinner.setVisibility(VISIBLE);
+        errorOverlay.setVisibility(GONE);
+        final int route=recovery;
+        final JSONObject cached=route==1?lastDashPlayInfo:null;
+        new Thread(()->{
+            try{
+                JSONObject data=mp4?app.api.getPlayUrlMp4(bvid,cid,Math.min(64,target>0?target:64)):
+                    cached!=null?cached:app.api.getPlayUrlDash(bvid,cid,target>0?target:80);
+                List<BiliApi.QualityOption> qs=BiliApi.extractQualities(data);
+                int q=target>0?target:BiliApi.pickDefaultQuality(qs);
+                BiliApi.StreamBundle streams=BiliApi.selectStreams(data,q,route==1?1:0);
+                if(streams==null || (data.optJSONObject("dash")!=null && streams.audioUrl==null))throw new java.io.IOException();
+                app.runOnUiThread(()->{
+                    if(released || token!=generation)return;
+                    if(!mp4){
+                        lastDashPlayInfo=data;
+                        qualities=qs;
+                    }
+                    currentQn=streams.qn;
+                    qualityBtn.setText(BiliApi.qualityName(currentQn));
+                    prepare(streams,token);
+                });
+            }catch(Exception err){
+                app.runOnUiThread(()->recover(token));
+            }
+        },"video-source").start();
+    }
+
+    private void recover(int token){
+        if(released || token!=generation)return;
+        ++generation;
+        int beforeFailure=getCurrentPosMs();
+        if(beforeFailure>0)pendingMs=beforeFailure;
+        prepared=false;
+        savePosition();
+        releasePlayers();
+        if(recovery>=PlaybackPolicy.MAX_RECOVERY){
+            spinner.setVisibility(GONE);
+            showError("播放中断，已保留进度。点击重新加载");
+            return;
+        }
+        int attempt=++recovery;
+        int q=currentQn>0?currentQn:80;
+        int next=attempt==2?PlaybackPolicy.lowerQuality(q):q;
+        if(attempt==1)Toast.makeText(app,"播放中断，正在重试",Toast.LENGTH_SHORT).show();
+        spinner.setVisibility(VISIBLE);
+        int key=generation;
+        ui.postDelayed(()->{
+            if(!released && key==generation)requestStream(currentCid,next,pendingMs,attempt==3);
+        },PlaybackPolicy.retryDelay(attempt-1));
+    }
+
+    private void showError(String msg){
+        setControlsVisible(true);
+        updatePlayStateUi(false);
+        errorOverlay.bringToFront();
         errorOverlay.setText(msg);
         errorOverlay.setVisibility(VISIBLE);
     }
 
-    // ---------- MediaPlayer Management ----------
-
-    private void releasePlayers() {
-        videoPrepared = false;
-        audioPrepared = false;
-        videoBuffering = false;
-        audioBuffering = false;
-        if (videoPlayer != null) {
-            try { videoPlayer.stop(); } catch (Exception ignored) {}
-            try { videoPlayer.release(); } catch (Exception ignored) {}
-            videoPlayer = null;
-        }
-        if (audioPlayer != null) {
-            try { audioPlayer.stop(); } catch (Exception ignored) {}
-            try { audioPlayer.release(); } catch (Exception ignored) {}
-            audioPlayer = null;
+    private void releasePlayers(){
+        ui.removeCallbacks(bufferLimit);
+        prepared=false;
+        if(engine!=null){
+            ExoPlayer old=engine;
+            engine=null;
+            old.release();
         }
     }
 
-    private void startPlayers(BiliApi.StreamBundle bundle, int seekToMs, boolean allowMp4Fallback) {
-        releasePlayers();
-        final int token = generation;
-        userWantsPlay = true;
-        spinner.setVisibility(VISIBLE);
-        Map<String, String> headers = app.api.mediaHeaders();
-        AudioAttributes attrs = new AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
-            .build();
+    private final Runnable bufferLimit=()->{
+        if(engine!=null && engine.getPlaybackState()==Player.STATE_BUFFERING)recover(generation);
+    };
 
-        try {
-            boolean skipVideoForListen = audioOnlyMode && bundle.isDash && bundle.audioUrl != null;
-            if (!skipVideoForListen) {
-                final MediaPlayer vp = new MediaPlayer();
-                videoPlayer = vp;
-                vp.setAudioAttributes(attrs);
-                if (!audioOnlyMode && surface != null) vp.setSurface(surface);
-                vp.setDataSource(app, Uri.parse(bundle.videoUrl), headers);
-                vp.setOnVideoSizeChangedListener((mp, w, h) -> {
-                    if (w > 0 && h > 0) {
-                        videoWidth = w;
-                        videoHeight = h;
+    private MediaSource source(DefaultHttpDataSource.Factory http,String url){
+        return new ProgressiveMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(url));
+    }
+
+    private void prepare(BiliApi.StreamBundle stream,int token){
+        try{
+            DefaultHttpDataSource.Factory http=new DefaultHttpDataSource.Factory()
+                .setDefaultRequestProperties(app.api.mediaHeaders()).setConnectTimeoutMs(6500).setReadTimeoutMs(9000);
+            MediaSource media=source(http,stream.videoUrl);
+            if(stream.audioUrl!=null)media=new MergingMediaSource(true,true,media,source(http,stream.audioUrl));
+            DefaultLoadControl buffer=new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(15000,45000,1100,2500).build();
+            ExoPlayer player=new ExoPlayer.Builder(app.getApplicationContext())
+                .setRenderersFactory(new DefaultRenderersFactory(app).setEnableDecoderFallback(true))
+                .setLoadControl(buffer).build();
+            engine=player;
+            player.setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT,true);
+            player.setHandleAudioBecomingNoisy(true);
+            player.setWakeMode(C.WAKE_MODE_LOCAL);
+            player.addListener(new Player.Listener(){
+                private boolean valid(){return !released && token==generation && player==engine;}
+                @Override public void onPlayerError(PlaybackException error){
+                    ui.post(()->{if(valid())recover(token);});
+                }
+                @Override public void onVideoSizeChanged(VideoSize size){
+                    if(valid() && size.width>0 && size.height>0){
+                        videoWidth=Math.round(size.width*size.pixelWidthHeightRatio);
+                        videoHeight=size.height;
                         fitTexture();
                     }
-                });
-                vp.setOnBufferingUpdateListener((mp, percent) -> {
-                    if (durationMs > 0) {
-                        seekBar.setSecondaryProgress(durationMs * percent / 100);
-                    }
-                });
-                vp.setOnInfoListener((mp, what, extra) -> {
-                    if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) {
-                        videoBuffering = true;
-                        onBufferingChanged();
-                    } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) {
-                        videoBuffering = false;
-                        onBufferingChanged();
-                    }
-                    return false;
-                });
-                vp.setOnPreparedListener(mp -> {
-                    if (released || token != generation) return;
-                    videoPrepared = true;
-                    maybeStartBoth(seekToMs);
-                });
-                vp.setOnCompletionListener(mp -> onPlaybackCompleted(token));
-                vp.setOnErrorListener((mp, what, extra) -> {
-                    if (released || token != generation) return true;
-                    if (allowMp4Fallback) {
-                        loadStream(currentCid, currentQn, seekToMs, true);
-                    } else {
-                        spinner.setVisibility(GONE);
-                        showError("播放出错 (" + what + ")，点击重试");
-                    }
-                    return true;
-                });
-                vp.prepareAsync();
-            } else {
-                videoPrepared = true;
-            }
-
-            if (bundle.isDash && bundle.audioUrl != null) {
-                final MediaPlayer ap = new MediaPlayer();
-                audioPlayer = ap;
-                ap.setAudioAttributes(attrs);
-                ap.setDataSource(app, Uri.parse(bundle.audioUrl), headers);
-                ap.setOnInfoListener((mp, what, extra) -> {
-                    if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) {
-                        audioBuffering = true;
-                        onBufferingChanged();
-                    } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) {
-                        audioBuffering = false;
-                        onBufferingChanged();
-                    }
-                    return false;
-                });
-                ap.setOnPreparedListener(mp -> {
-                    if (released || token != generation) return;
-                    audioPrepared = true;
-                    maybeStartBoth(seekToMs);
-                });
-                if (skipVideoForListen) {
-                    ap.setOnCompletionListener(mp -> onPlaybackCompleted(token));
-                    ap.setOnBufferingUpdateListener((mp, percent) -> {
-                        if (durationMs > 0) seekBar.setSecondaryProgress(durationMs * percent / 100);
-                    });
                 }
-                ap.setOnErrorListener((mp, what, extra) -> {
-                    if (released || token != generation) return true;
-                    if (allowMp4Fallback) {
-                        loadStream(currentCid, currentQn, seekToMs, true);
+                @Override public void onPlayWhenReadyChanged(boolean play,int reason){
+                    if(!valid())return;
+                    userWantsPlay=play;
+                    updatePlayStateUi(play);
+                    if(!play)savePosition();
+                }
+                @Override public void onPlaybackStateChanged(int state){
+                    if(!valid())return;
+                    ui.removeCallbacks(bufferLimit);
+                    spinner.setVisibility(state==Player.STATE_BUFFERING?VISIBLE:GONE);
+                    if(state==Player.STATE_BUFFERING){
+                        playingSince=0;
+                        ui.postDelayed(bufferLimit,18000);
+                    }else if(state==Player.STATE_READY){
+                        prepared=true;
+                        long len=player.getDuration();
+                        if(len>0){
+                            durationMs=(int)Math.min(Integer.MAX_VALUE,len);
+                            seekBar.setMax(durationMs);
+                        }
+                        updatePlayStateUi(userWantsPlay);
+                        scheduleHideControls();
+                    }else if(state==Player.STATE_ENDED && !finished){
+                        finished=true;
+                        prefs.edit().remove(positionKey()).remove(episodeKey()).apply();
+                        userWantsPlay=false;
+                        updatePlayStateUi(false);
+                        setControlsVisible(true);
+                        ui.post(()->{
+                            if(valid() && finished && PlaybackPolicy.hasNext(prefs.getBoolean("autoplay",false),currentEpisodeIndex,episodes.size()))
+                                switchEpisodeByIndex(currentEpisodeIndex+1);
+                        });
                     }
-                    return true;
-                });
-                ap.prepareAsync();
-            } else {
-                audioPrepared = true;
-            }
-        } catch (Exception e) {
-            if (allowMp4Fallback) {
-                loadStream(currentCid, currentQn, seekToMs, true);
-            } else {
-                spinner.setVisibility(GONE);
-                showError("无法初始化播放器，点击重试");
-            }
-        }
+                }
+            });
+            setVideoEnabled(!audioOnlyMode);
+            player.setPlaybackSpeed(playbackSpeed);
+            player.setMediaSource(media,pendingMs);
+            player.setPlayWhenReady(userWantsPlay);
+            player.prepare();
+        }catch(RuntimeException e){recover(token);}
     }
 
-    private void onPlaybackCompleted(int token) {
-        if (released || token != generation) return;
-        if (audioPlayer != null) {
-            try { audioPlayer.pause(); } catch (Exception ignored) {}
-        }
-        if (currentEpisodeIndex + 1 < episodes.size()) {
-            switchEpisodeByIndex(currentEpisodeIndex + 1);
+    private void setVideoEnabled(boolean enabled){
+        if(engine==null)return;
+        engine.setVideoSurface(enabled?surface:null);
+        engine.setTrackSelectionParameters(engine.getTrackSelectionParameters().buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO,!enabled).build());
+    }
+
+    private boolean isPlaying(){return engine!=null && engine.isPlaying();}
+    private int getCurrentPosMs(){
+        return engine!=null && prepared?(int)Math.max(0,engine.getCurrentPosition()):pendingMs;
+    }
+
+    private void updatePlayStateUi(boolean playing){
+        playPauseBtn.setText(playing?"❚❚":"▶");
+        audioPlayBtn.setText(playing?"❚❚ 暂停":"▶ 播放");
+        videoBox.setKeepScreenOn(playing && !audioOnlyMode);
+        if(audioOnlyMode)AudioService.startOrUpdate(app,currentTitle,currentAuthor,playing,getCurrentPosMs(),durationMs,playbackSpeed);
+    }
+
+    private void setPlaying(boolean play){
+        userWantsPlay=play;
+        if(play && finished)seekTo(0);
+        if(engine!=null)engine.setPlayWhenReady(play);
+        else if(play && errorOverlay.getVisibility()==VISIBLE){
+            errorOverlay.performClick();
             return;
         }
-        userWantsPlay = false;
-        updatePlayStateUi(false);
-        setControlsVisible(true);
+        updatePlayStateUi(play);
+        if(!play){savePosition();setControlsVisible(true);}
+        else scheduleHideControls();
     }
-
-    private void maybeStartBoth(int seekToMs) {
-        if (!videoPrepared || !audioPrepared) return;
-        MediaPlayer primary = videoPlayer != null ? videoPlayer : audioPlayer;
-        if (primary == null) return;
-        spinner.setVisibility(GONE);
-        durationMs = Math.max(0, primary.getDuration());
-        seekBar.setMax(Math.max(1, durationMs));
-        if (seekToMs > 1000 && seekToMs < durationMs - 1000) {
-            if (videoPlayer != null) {
-                try { videoPlayer.seekTo(seekToMs); } catch (Exception ignored) {}
-            }
-            if (audioPlayer != null) {
-                try { audioPlayer.seekTo(seekToMs); } catch (Exception ignored) {}
-            }
-        }
-        applySpeed(playbackSpeed);
-        if (userWantsPlay) {
-            if (videoPlayer != null) {
-                try { videoPlayer.start(); } catch (Exception ignored) {}
-            }
-            if (audioPlayer != null) {
-                try { audioPlayer.start(); } catch (Exception ignored) {}
-            }
-            updatePlayStateUi(true);
-            scheduleHideControls();
-        }
-    }
-
-    private void onBufferingChanged() {
-        if (!videoPrepared || !audioPrepared) return;
-        boolean anyBuffering = videoBuffering || audioBuffering;
-        spinner.setVisibility(anyBuffering ? VISIBLE : GONE);
-        if (anyBuffering) {
-            if (videoPlayer != null && videoPlayer.isPlaying()) {
-                try { videoPlayer.pause(); } catch (Exception ignored) {}
-            }
-            if (audioPlayer != null && audioPlayer.isPlaying()) {
-                try { audioPlayer.pause(); } catch (Exception ignored) {}
-            }
-        } else if (userWantsPlay) {
-            // Only hard-seek on major drift (> 2.5s); small drift is smoothed by rate micro-sync!
-            if (videoPlayer != null && audioPlayer != null) {
-                try {
-                    int aPos = audioPlayer.getCurrentPosition();
-                    if (Math.abs(videoPlayer.getCurrentPosition() - aPos) > 2500) {
-                        videoPlayer.seekTo(aPos);
-                    }
-                } catch (Exception ignored) {}
-            }
-            if (videoPlayer != null) {
-                try { videoPlayer.start(); } catch (Exception ignored) {}
-            }
-            if (audioPlayer != null) {
-                try { audioPlayer.start(); } catch (Exception ignored) {}
-            }
-        }
-    }
-
-    private boolean isPlaying() {
-        try {
-            if (audioPlayer != null && audioPrepared && audioPlayer.isPlaying()) return true;
-            if (videoPlayer != null && videoPrepared && videoPlayer.isPlaying()) return true;
-        } catch (Exception ignored) {}
-        return false;
-    }
-
-    private int getCurrentPosMs() {
-        try {
-            if (audioPlayer != null && audioPrepared) return audioPlayer.getCurrentPosition();
-            if (videoPlayer != null && videoPrepared) return videoPlayer.getCurrentPosition();
-        } catch (Exception ignored) {}
-        return 0;
-    }
-
-    private void updatePlayStateUi(boolean playing) {
-        playPauseBtn.setText(playing ? "❚❚" : "▶");
-        audioPlayBtn.setText(playing ? "❚❚ 暂停" : "▶ 播放");
-        if (audioOnlyMode) {
-            AudioService.startOrUpdate(app, currentTitle, currentAuthor, playing);
-        }
-    }
-
-    private void togglePlayPause() {
-        if (!videoPrepared || !audioPrepared || (videoPlayer == null && audioPlayer == null)) return;
-        if (isPlaying()) {
-            userWantsPlay = false;
-            if (videoPlayer != null) {
-                try { videoPlayer.pause(); } catch (Exception ignored) {}
-            }
-            if (audioPlayer != null) {
-                try { audioPlayer.pause(); } catch (Exception ignored) {}
-            }
-            updatePlayStateUi(false);
-            ui.removeCallbacks(hideControlsTask);
-        } else {
-            userWantsPlay = true;
-            if (videoPlayer != null) {
-                try { videoPlayer.start(); } catch (Exception ignored) {}
-            }
-            if (audioPlayer != null) {
-                try { audioPlayer.start(); } catch (Exception ignored) {}
-            }
-            updatePlayStateUi(true);
-            scheduleHideControls();
-        }
-    }
-
-    private void seekTo(int ms) {
-        if (!videoPrepared && !audioPrepared) return;
-        if (videoPlayer != null && videoPrepared) {
-            try { videoPlayer.seekTo(ms); } catch (Exception ignored) {}
-        }
-        if (audioPlayer != null && audioPrepared) {
-            try { audioPlayer.seekTo(ms); } catch (Exception ignored) {}
-        }
-        danmakuView.seekTo(ms);
-        updateSubtitleAt(ms);
+    private void togglePlayPause(){setPlaying(!userWantsPlay);}
+    private void seekTo(int ms){
+        if(engine==null)return;
+        finished=false;
+        pendingMs=Math.max(0,ms);
+        engine.seekTo(pendingMs);
+        danmakuView.seekTo(pendingMs);
+        updateSubtitleAt(pendingMs);
+        if(audioOnlyMode)updatePlayStateUi(userWantsPlay);
+        savePosition();
     }
 
     private float getLongPressSpeed() {
@@ -1367,75 +1298,31 @@ final class PlayerPage extends LinearLayout {
 
     private void applySpeed(float speed, boolean updateButton) {
         playbackSpeed = speed;
-        activeVideoRate = speed;
-        if (updateButton) speedBtn.setText(formatSpeed(speed));
-        boolean failed = false;
-        if (videoPlayer != null && videoPrepared) {
-            try {
-                boolean playing = videoPlayer.isPlaying();
-                PlaybackParams p = videoPlayer.getPlaybackParams();
-                p.setSpeed(speed);
-                videoPlayer.setPlaybackParams(p);
-                if (!playing && !userWantsPlay) videoPlayer.pause();
-            } catch (Exception e) {
-                failed = true;
-            }
-        }
-        if (audioPlayer != null && audioPrepared) {
-            try {
-                boolean playing = audioPlayer.isPlaying();
-                PlaybackParams p = audioPlayer.getPlaybackParams();
-                p.setSpeed(speed);
-                audioPlayer.setPlaybackParams(p);
-                if (!playing && !userWantsPlay) audioPlayer.pause();
-            } catch (Exception e) {
-                failed = true;
-            }
-        }
-        if (failed && speed > 2.0f) {
-            Toast.makeText(app, "当前设备解码器可能不支持 " + formatSpeed(speed), Toast.LENGTH_SHORT).show();
-        }
+        if(updateButton)speedBtn.setText(formatSpeed(speed));
+        if(engine!=null)engine.setPlaybackSpeed(speed);
+        if(audioOnlyMode)updatePlayStateUi(userWantsPlay);
     }
 
-    private void setVideoMicroRate(float targetRate) {
-        if (videoPlayer == null || !videoPrepared) return;
-        if (Math.abs(targetRate - activeVideoRate) < 0.005f) return;
-        try {
-            PlaybackParams p = videoPlayer.getPlaybackParams();
-            p.setSpeed(targetRate);
-            videoPlayer.setPlaybackParams(p);
-            activeVideoRate = targetRate;
-        } catch (Exception ignored) {}
-    }
-
-    private void updateProgressAndSync() {
-        if (!videoPrepared || !audioPrepared || (videoPlayer == null && audioPlayer == null) || userSeeking) return;
-        try {
-            int pos = audioPlayer != null ? audioPlayer.getCurrentPosition() : videoPlayer.getCurrentPosition();
-            if (durationMs > 0) {
-                seekBar.setProgress(pos);
-                timeLabel.setText(BiliApi.formatMs(pos) + " / " + BiliApi.formatMs(durationMs));
-            }
-            boolean playingNow = isPlaying();
-            if (!audioOnlyMode) {
-                danmakuView.syncPlayback(pos, playingNow, playbackSpeed);
-                updateSubtitleAt(pos);
-            }
-            // Smooth rate micro-sync instead of destructive seekTo() loops!
-            if (videoPlayer != null && audioPlayer != null && playingNow && videoPlayer.isPlaying() && audioPlayer.isPlaying()) {
-                int drift = videoPlayer.getCurrentPosition() - pos;
-                if (Math.abs(drift) > 2500) {
-                    videoPlayer.seekTo(pos);
-                    setVideoMicroRate(playbackSpeed);
-                } else if (drift > 180) {
-                    setVideoMicroRate(Math.max(0.5f, playbackSpeed * 0.94f));
-                } else if (drift < -180) {
-                    setVideoMicroRate(playbackSpeed * 1.06f);
-                } else if (Math.abs(drift) < 80) {
-                    setVideoMicroRate(playbackSpeed);
-                }
-            }
-        } catch (Exception ignored) {}
+    private void updateProgressAndSync(){
+        if(engine==null || !prepared || userSeeking)return;
+        int pos=getCurrentPosMs();
+        pendingMs=pos;
+        if(durationMs>0){
+            seekBar.setProgress(pos);
+            seekBar.setSecondaryProgress((int)engine.getBufferedPosition());
+            timeLabel.setText(BiliApi.formatMs(pos)+" / "+BiliApi.formatMs(durationMs));
+        }
+        long now=android.os.SystemClock.elapsedRealtime();
+        if(!isPlaying())playingSince=0;
+        if(isPlaying()){
+            if(playingSince==0)playingSince=now;
+            if(now-playingSince>30000)recovery=0;
+            if(now-lastSave>=5000)savePosition();
+        }
+        if(!audioOnlyMode){
+            danmakuView.syncPlayback(pos,isPlaying(),playbackSpeed);
+            updateSubtitleAt(pos);
+        }
     }
 
     // ---------- Listen Mode (听视频) ----------
@@ -1451,46 +1338,37 @@ final class PlayerPage extends LinearLayout {
 
     private void enterAudioOnlyMode() {
         if (audioOnlyMode) return;
+        if(engine==null){Toast.makeText(app,"请等待视频加载",Toast.LENGTH_SHORT).show();return;}
         if (fullscreen) setFullscreen(false);
         audioOnlyMode = true;
+        setControlsVisible(false);
         textureView.setVisibility(INVISIBLE);
         danmakuView.setVisibility(GONE);
         subtitleView.setVisibility(GONE);
         audioOnlyOverlay.setVisibility(VISIBLE);
+        danmakuView.syncPlayback(getCurrentPosMs(),false,playbackSpeed);
         listenTopBtn.setText("📺 看视频");
         listenTopBtn.setTextColor(PINK);
         listenEngageBtn.setText("📺 看视频");
         listenEngageBtn.setTextColor(PINK);
 
-        if (audioPlayer != null && audioPrepared) {
-            // Release video decoder completely to save data/battery while audio keeps playing seamlessly!
-            if (videoPlayer != null) {
-                try { videoPlayer.stop(); } catch (Exception ignored) {}
-                try { videoPlayer.release(); } catch (Exception ignored) {}
-                videoPlayer = null;
-                videoPrepared = true;
-            }
-            audioPlayer.setOnCompletionListener(mp -> onPlaybackCompleted(generation));
-        } else if (videoPlayer != null) {
-            // Muxed MP4 fallback: detach surface so video rendering stops while audio keeps playing
-            try { videoPlayer.setSurface(null); } catch (Exception ignored) {}
-        }
-
+        setVideoEnabled(false);
         AudioService.callback = new AudioService.Callback() {
             @Override public void onToggleFromNotification() {
                 app.runOnUiThread(() -> { if (!released) togglePlayPause(); });
             }
+            @Override public void onPlay(boolean play){if(!released)setPlaying(play);}
+            @Override public void onSeek(long ms){if(!released)seekTo((int)ms);}
             @Override public void onStopFromNotification() {
                 app.runOnUiThread(() -> {
                     if (!released) {
-                        if (isPlaying()) togglePlayPause();
+                        setPlaying(false);
                         exitAudioOnlyMode();
                     }
                 });
             }
         };
-        AudioService.startOrUpdate(app, currentTitle, currentAuthor, isPlaying());
-        updatePlayStateUi(isPlaying());
+        updatePlayStateUi(userWantsPlay);
         Toast.makeText(app, "已进入听视频模式，息屏或切后台可继续播放", Toast.LENGTH_SHORT).show();
     }
 
@@ -1508,20 +1386,9 @@ final class PlayerPage extends LinearLayout {
         listenEngageBtn.setText("🎧 听视频");
         listenEngageBtn.setTextColor(0xffcccccc);
 
-        int pos = getCurrentPosMs();
-        if (videoPlayer == null && currentCid > 0) {
-            // Reload video+audio DASH stream seamlessly at current audio position
-            if (lastDashPlayInfo != null) {
-                BiliApi.StreamBundle b = BiliApi.selectStreams(lastDashPlayInfo, currentQn > 0 ? currentQn : 80);
-                if (b != null) {
-                    startPlayers(b, pos, true);
-                    return;
-                }
-            }
-            loadStream(currentCid, currentQn, pos, false);
-        } else if (videoPlayer != null && surface != null) {
-            try { videoPlayer.setSurface(surface); } catch (Exception ignored) {}
-        }
+        setControlsVisible(true);
+        setVideoEnabled(true);
+        updatePlayStateUi(userWantsPlay);
     }
 
     // ---------- Subtitles & Danmaku ----------
@@ -1845,13 +1712,6 @@ final class PlayerPage extends LinearLayout {
                     int pos = getCurrentPosMs();
                     currentQn = nextQn;
                     qualityBtn.setText(BiliApi.qualityName(nextQn));
-                    if (lastDashPlayInfo != null) {
-                        BiliApi.StreamBundle b = BiliApi.selectStreams(lastDashPlayInfo, nextQn);
-                        if (b != null) {
-                            startPlayers(b, pos, true);
-                            return;
-                        }
-                    }
                     loadStream(currentCid, nextQn, pos, false);
                 }
             })
@@ -2049,8 +1909,12 @@ final class PlayerPage extends LinearLayout {
     // ---------- Lifecycle ----------
 
     void onHostPause() {
-        if (!audioOnlyMode && isPlaying()) {
-            togglePlayPause();
+        savePosition();
+        if(!audioOnlyMode && userWantsPlay)setPlaying(false);
+        if(longPressing){
+            longPressing=false;
+            gestureBadge.setVisibility(GONE);
+            applySpeed(speedBeforeLongPress);
         }
     }
 
@@ -2063,6 +1927,7 @@ final class PlayerPage extends LinearLayout {
     }
 
     void release() {
+        savePosition();
         released = true;
         generation++;
         ui.removeCallbacks(tickTask);

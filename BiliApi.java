@@ -237,16 +237,45 @@ final class BiliApi {
     }
 
     JSONObject requestJson(String method, String fullUrl, String formBody) throws IOException, JSONException {
+        // Only replay idempotent reads. Never repeat a like/favorite submission.
+        boolean read = "GET".equals(method) && formBody == null;
+        // Media requests already have a bounded route/quality retry loop in PlayerPage.
+        int retries=fullUrl.contains("/player/wbi/playurl")?0:2;
+        for (int attempt=0;;attempt++) {
+            try {
+                return requestOnce(method, fullUrl, formBody, attempt>0);
+            } catch (IOException | JSONException e) {
+                if (!read || attempt>=retries || e instanceof HttpFailure && !((HttpFailure)e).retry) throw e;
+                try { Thread.sleep(PlaybackPolicy.retryDelay(attempt)); }
+                catch (InterruptedException stop) {
+                    Thread.currentThread().interrupt();
+                    throw new InterruptedIOException();
+                }
+            }
+        }
+    }
+
+    static final class HttpFailure extends IOException {
+        final boolean retry;
+        HttpFailure(int status) {
+            super("HTTP "+status);
+            retry = status==408 || status>=500;
+        }
+    }
+
+    private JSONObject requestOnce(String method, String fullUrl, String formBody, boolean fresh)
+            throws IOException, JSONException {
         HttpsURLConnection c = (HttpsURLConnection) new URL(fullUrl).openConnection();
         c.setRequestMethod(method);
-        c.setInstanceFollowRedirects(true);
-        c.setConnectTimeout(10000);
-        c.setReadTimeout(15000);
+        c.setInstanceFollowRedirects(false);
+        if(fresh)c.setRequestProperty("Connection","close");
+        c.setConnectTimeout(5000);
+        c.setReadTimeout(7000);
         c.setRequestProperty("User-Agent", UA);
         c.setRequestProperty("Referer", REFERER);
         c.setRequestProperty("Origin", "https://www.bilibili.com");
         String cookie = buildCookieHeader();
-        if (!cookie.isEmpty()) c.setRequestProperty("Cookie", cookie);
+        if (fullUrl.startsWith(API + "/") && !cookie.isEmpty()) c.setRequestProperty("Cookie", cookie);
         try {
             if (formBody != null) {
                 c.setDoOutput(true);
@@ -257,7 +286,8 @@ final class BiliApi {
                 }
             }
             int status = c.getResponseCode();
-            InputStream stream = status >= 200 && status < 400 ? c.getInputStream() : c.getErrorStream();
+            if (status<200 || status>=300) throw new HttpFailure(status);
+            InputStream stream = c.getInputStream();
             if (stream == null) throw new IOException("HTTP " + status);
             StringBuilder body = new StringBuilder();
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
@@ -460,9 +490,9 @@ final class BiliApi {
         return url;
     }
 
-    private static String pickUrl(JSONObject stream) {
+    private static String pickUrl(JSONObject stream, int route) {
         List<String> candidates = new ArrayList<>();
-        String base = stream.optString("baseUrl", stream.optString("base_url", ""));
+        String base = stream.optString("baseUrl", stream.optString("base_url", stream.optString("url","")));
         if (!base.isEmpty()) candidates.add(normalizeStreamUrl(base));
         JSONArray backups = stream.optJSONArray("backupUrl");
         if (backups == null) backups = stream.optJSONArray("backup_url");
@@ -472,17 +502,13 @@ final class BiliApi {
                 if (!u.isEmpty()) candidates.add(normalizeStreamUrl(u));
             }
         }
-        // Prefer official UPOS/mirror CDN over throttled MCDN/PCDN nodes
-        for (String u : candidates) {
-            if (!isSlowPcdn(u) && u.contains("upos-")) return u;
-        }
-        for (String u : candidates) {
-            if (!isSlowPcdn(u)) return u;
-        }
-        return candidates.isEmpty() ? "" : candidates.get(0);
+        candidates = new ArrayList<>(new LinkedHashSet<>(candidates));
+        candidates.removeIf(u -> !u.startsWith("https://"));
+        candidates.sort(Comparator.comparingInt(u -> isSlowPcdn(u) ? 2 : u.contains("upos-") ? 0 : 1));
+        return candidates.isEmpty() ? "" : candidates.get(route % candidates.size());
     }
 
-    static StreamBundle selectStreams(JSONObject playInfo, int targetQn) {
+    static StreamBundle selectStreams(JSONObject playInfo, int targetQn, int route) {
         if (playInfo == null) return null;
         JSONObject dash = playInfo.optJSONObject("dash");
         if (dash != null) {
@@ -497,7 +523,16 @@ final class BiliApi {
                     if (v.optInt("id", 0) == targetQn) match.add(v);
                 }
             }
-            List<JSONObject> candidates = match.isEmpty() ? all : match;
+            if (match.isEmpty() && !all.isEmpty()) {
+                int fallback=0, lowest=Integer.MAX_VALUE;
+                for(JSONObject v:all){
+                    int id=v.optInt("id");
+                    if(id<=targetQn)fallback=Math.max(fallback,id);
+                    lowest=Math.min(lowest,id);
+                }
+                for(JSONObject v:all)if(v.optInt("id")== (fallback>0?fallback:lowest))match.add(v);
+            }
+            List<JSONObject> candidates = match;
             Collections.sort(candidates, (a, b) -> {
                 int s = Integer.compare(codecScoreMobile(b), codecScoreMobile(a));
                 if (s != 0) return s;
@@ -506,7 +541,7 @@ final class BiliApi {
             String vUrl = "";
             int actualQn = targetQn;
             for (JSONObject c : candidates) {
-                String u = pickUrl(c);
+                String u = pickUrl(c,route);
                 if (!u.isEmpty()) {
                     vUrl = u;
                     actualQn = c.optInt("id", targetQn);
@@ -523,7 +558,7 @@ final class BiliApi {
                 }
                 Collections.sort(aList, (a, b) -> Integer.compare(b.optInt("bandwidth", 0), a.optInt("bandwidth", 0)));
                 for (JSONObject a : aList) {
-                    String u = pickUrl(a);
+                    String u = pickUrl(a,route);
                     if (!u.isEmpty()) {
                         aUrl = u;
                         break;
@@ -538,7 +573,7 @@ final class BiliApi {
         if (durl != null && durl.length() > 0) {
             JSONObject first = durl.optJSONObject(0);
             if (first != null) {
-                String u = first.optString("url", "");
+                String u = pickUrl(first,route);
                 if (!u.isEmpty()) {
                     return new StreamBundle(u, null, playInfo.optInt("quality", targetQn), false);
                 }

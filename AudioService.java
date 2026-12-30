@@ -1,6 +1,9 @@
 package local.quiet.bili;
 
 import android.app.Notification;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+import android.media.MediaMetadata;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -24,16 +27,34 @@ public final class AudioService extends Service {
     interface Callback {
         void onToggleFromNotification();
         void onStopFromNotification();
+        void onPlay(boolean play);
+        void onSeek(long ms);
     }
 
     static volatile Callback callback;
+    private MediaSession session;
 
-    static void startOrUpdate(Context ctx, String title, String author, boolean playing) {
+    @Override public void onCreate(){
+        super.onCreate();
+        session=new MediaSession(this,"JingLi");
+        session.setCallback(new MediaSession.Callback(){
+            @Override public void onPlay(){Callback c=callback;if(c!=null)c.onPlay(true);}
+            @Override public void onPause(){Callback c=callback;if(c!=null)c.onPlay(false);}
+            @Override public void onSeekTo(long ms){Callback c=callback;if(c!=null)c.onSeek(ms);}
+            @Override public void onStop(){Callback c=callback;if(c!=null)c.onStopFromNotification();stopSelf();}
+        });
+        session.setActive(true);
+    }
+
+    static void startOrUpdate(Context ctx, String title, String author, boolean playing, int pos, int duration, float speed) {
         Intent i = new Intent(ctx, AudioService.class);
         i.setAction(ACTION_START);
         i.putExtra(EXTRA_TITLE, title == null ? "静哩 · 听视频" : title);
         i.putExtra(EXTRA_AUTHOR, author == null ? "" : author);
         i.putExtra(EXTRA_PLAYING, playing);
+        i.putExtra("pos",pos);
+        i.putExtra("length",duration);
+        i.putExtra("speed",speed);
         try {
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
             else ctx.startService(i);
@@ -53,6 +74,7 @@ public final class AudioService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if(callback==null || intent==null){stopSelf();return START_NOT_STICKY;}
         String action = intent != null ? intent.getAction() : null;
         if (ACTION_TOGGLE.equals(action)) {
             Callback cb = callback;
@@ -69,6 +91,15 @@ public final class AudioService extends Service {
         String title = intent != null ? intent.getStringExtra(EXTRA_TITLE) : "静哩 · 听视频";
         String author = intent != null ? intent.getStringExtra(EXTRA_AUTHOR) : "";
         boolean playing = intent == null || intent.getBooleanExtra(EXTRA_PLAYING, true);
+        session.setMetadata(new MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE,title)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST,author)
+            .putLong(MediaMetadata.METADATA_KEY_DURATION,intent.getIntExtra("length",0)).build());
+        session.setPlaybackState(new PlaybackState.Builder()
+            .setActions(PlaybackState.ACTION_PLAY|PlaybackState.ACTION_PAUSE|PlaybackState.ACTION_PLAY_PAUSE
+                |PlaybackState.ACTION_SEEK_TO|PlaybackState.ACTION_STOP)
+            .setState(playing?PlaybackState.STATE_PLAYING:PlaybackState.STATE_PAUSED,
+                intent.getIntExtra("pos",0),playing?intent.getFloatExtra("speed",1f):0f).build());
         Notification notif = buildNotification(title, author, playing);
         try {
             if (Build.VERSION.SDK_INT >= 29) {
@@ -85,6 +116,7 @@ public final class AudioService extends Service {
     @Override
     public void onDestroy() {
         try { stopForeground(true); } catch (Exception ignored) {}
+        if(session!=null)session.release();
         super.onDestroy();
     }
 
@@ -118,13 +150,16 @@ public final class AudioService extends Service {
         String sub = (playing ? "🎧 听视频播放中" : "🎧 已暂停")
             + (author != null && !author.isEmpty() ? " · " + author : "");
 
-        b.setSmallIcon(R.drawable.moon_tv)
+        b.setSmallIcon(R.drawable.moon_tv_mono)
+            .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0,1))
+            .setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentTitle(title != null && !title.isEmpty() ? title : "静哩")
             .setContentText(sub)
             .setOngoing(playing)
             .setContentIntent(openPi)
-            .addAction(new Notification.Action.Builder(null, playing ? "暂停" : "播放", togglePi).build())
-            .addAction(new Notification.Action.Builder(null, "退出听视频", stopPi).build());
+            .addAction(new Notification.Action.Builder(playing?android.R.drawable.ic_media_pause:android.R.drawable.ic_media_play, playing ? "暂停" : "播放", togglePi).build())
+            .addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "退出听视频", stopPi).build());
 
         return b.build();
     }

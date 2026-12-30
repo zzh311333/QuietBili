@@ -190,7 +190,48 @@ public class Main extends Activity {
             }
             return i;
         });
-        Updater.check(this, false);
+        if(b!=null){
+            if(b.containsKey("search")){
+                home.setVisibility(View.INVISIBLE);
+                searchPage=new SearchPage(this,b.getString("search"),b);
+                root.addView(searchPage,new FrameLayout.LayoutParams(-1,-1));
+            }else if(b.containsKey("folder")){
+                home.setVisibility(View.INVISIBLE);
+                library=new Library(this);
+                library.folder=b.getLong("folder");
+                library.owner=b.getLong("owner");
+                library.name=b.getString("folderName","");
+                library.page=b.getInt("page",1);
+                library.restoreY=b.getInt("scroll");
+                root.addView(library);
+                library.load();
+            }
+            if(b.containsKey("video")){
+                openPlayer(b.getString("video"),b.getString("title",""));
+                playerPage.userWantsPlay=false;
+            }
+        }else Updater.check(this, false);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out){
+        super.onSaveInstanceState(out);
+        if(searchPage!=null){
+            out.putString("search",searchPage.keyword);
+            out.putInt("page",searchPage.page);
+            out.putString("order",searchPage.order);
+            out.putInt("scroll",searchPage.scroll.getScrollY());
+        }else if(library!=null){
+            out.putLong("folder",library.folder);
+            out.putLong("owner",library.owner);
+            out.putString("folderName",library.name);
+            out.putInt("page",library.page);
+            out.putInt("scroll",library.scroll.getScrollY());
+        }
+        if(playerPage!=null){
+            playerPage.savePosition();
+            out.putString("video",playerPage.bvid);
+            out.putString("title",playerPage.currentTitle);
+        }
     }
 
     void dismissKeyboard() {
@@ -383,8 +424,8 @@ public class Main extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (playerPage != null && playerPage.isAudioOnlyMode()) return;
-        reset();
+        // A launcher tap or notification brings the existing task forward.
+        setIntent(intent);
     }
 
     @Override

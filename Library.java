@@ -14,6 +14,7 @@ final class Library extends LinearLayout {
     final LinearLayout list;
     final ScrollView scroll;
     long folder,owner;
+    int restoreY;
     int page=1;
     volatile int generation;
     final Covers covers=new Covers();
@@ -100,6 +101,10 @@ final class Library extends LinearLayout {
                     if(fid!=0 && owner!=mid){back();return;}
                     owner=mid;
                     display(data);
+                    if(restoreY>0){
+                        int y=restoreY;restoreY=0;
+                        scroll.post(()->{if(token==generation)scroll.scrollTo(0,y);});
+                    }
                 });
             }catch(Exception e){
                 app.runOnUiThread(()->{

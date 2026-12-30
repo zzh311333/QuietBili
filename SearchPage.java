@@ -30,7 +30,16 @@ final class SearchPage extends LinearLayout {
     volatile int generation;
 
     SearchPage(Main a, String initialKeyword) {
+        this(a, initialKeyword, null);
+    }
+    int restoreY;
+    SearchPage(Main a, String initialKeyword, android.os.Bundle saved){
         super(a);
+        if(saved!=null){
+            page=saved.getInt("page",1);
+            order=saved.getString("order","totalrank");
+            restoreY=saved.getInt("scroll");
+        }
         app = a;
         keyword = initialKeyword;
         setOrientation(VERTICAL);
@@ -213,6 +222,10 @@ final class SearchPage extends LinearLayout {
                     if (token != generation) return;
                     numPages = res.numPages;
                     display(res.items);
+                    if(restoreY>0){
+                        int y=restoreY;restoreY=0;
+                        scroll.post(()->{if(token==generation)scroll.scrollTo(0,y);});
+                    }
                 });
             } catch (Exception e) {
                 final String msg = e.getMessage() != null ? e.getMessage() : "网络异常";
