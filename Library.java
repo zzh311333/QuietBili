@@ -11,12 +11,16 @@ import org.json.*;
 final class Library extends LinearLayout {
     final Main app;
     final TextView title,back;
+    final ImageView more;
     final LinearLayout list;
     final ScrollView scroll;
     long folder,owner;
     int restoreY;
     boolean signedIn;
     int page=1;
+    long allAnchor;
+    String sort="mtime";
+    java.util.List<JSONObject> laterQueue=java.util.Collections.emptyList();
     volatile int generation;
     final Covers covers=new Covers();
     String name="",keyword="";
@@ -37,7 +41,11 @@ final class Library extends LinearLayout {
         title.setTextSize(18);
         nav.addView(title,new LayoutParams(0,-1,1));
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        TextView more=a.action("•••",this::menu);
+        more=new ImageView(a);
+        more.setImageResource(R.drawable.more_horizontal);
+        more.setScaleType(ImageView.ScaleType.CENTER);
+        more.setColorFilter(a.ink());
+        more.setOnClickListener(this::menu);
         more.setContentDescription("收藏设置");
         nav.addView(more,a.dp(76),-1);
         addView(nav,-1,a.dp(56));
@@ -92,7 +100,7 @@ final class Library extends LinearLayout {
         load();
     }
     boolean back(){
-        if(folder>0 && (!keyword.isEmpty() || input.length()>0)){search("");return true;}
+        if((folder>0||folder==LibraryData.ALL) && (!keyword.isEmpty() || input.length()>0)){search("");return true;}
         if(folder==0)return false;
         folder=0;page=1;restoreY=0;load();return true;
     }
@@ -114,10 +122,27 @@ final class Library extends LinearLayout {
         PopupMenu m=new PopupMenu(app,anchor);
         m.getMenu().add(0,1,0,"刷新收藏");
         m.getMenu().add(0,2,1,"检查更新 · v"+Updater.currentVersion(app));
-        m.getMenu().add(0,4,2,"更换首页壁纸");
+        m.getMenu().add(0,4,2,"外观");
+        m.getMenu().add(0,5,3,"观看历史");
+        m.getMenu().add(0,6,4,"离线缓存");
+        m.getMenu().add(0,7,5,"本机搜索记录");
+        if(signedIn){
+            m.getMenu().add(0,8,6,"新建收藏夹");
+            if(folder>0)m.getMenu().add(0,9,7,"重命名当前收藏夹");
+            if(folder>0||folder==LibraryData.ALL)m.getMenu().add(0,10,8,"排序");
+        }
         if(signedIn)m.getMenu().add(0,3,2,"退出登录");
         m.setOnMenuItemClickListener(item->{
-            if(item.getItemId()==4)app.wallpaper.menu();
+            if(item.getItemId()==4)app.appearance();
+            if(item.getItemId()==5)app.localList(false);
+            if(item.getItemId()==6)app.localList(true);
+            if(item.getItemId()==7)app.searchHistory();
+            if(item.getItemId()==8)editFolder(0);
+            if(item.getItemId()==9)editFolder(folder);
+            if(item.getItemId()==10)new android.app.AlertDialog.Builder(app).setTitle("排序")
+                .setItems(new String[]{"最近收藏","最新发布","播放量"},(d,i)->{
+                    sort=new String[]{"mtime","pubtime","view"}[i];page=1;load();
+                }).show();
             if(item.getItemId()==1)load();
             if(item.getItemId()==2)Updater.check(app,true);
             if(item.getItemId()==3)new android.app.AlertDialog.Builder(app)
@@ -131,6 +156,69 @@ final class Library extends LinearLayout {
         });
         m.show();
     }
+    private interface Change {void run()throws Exception;}
+
+    private void modify(Change change,Runnable success){
+        int token=generation;
+        new Thread(()->{
+            try{
+                change.run();
+                app.runOnUiThread(()->{
+                    if(app.library==this&&token==generation)success.run();
+                });
+            }catch(Exception e){
+                app.runOnUiThread(()->{
+                    if(app.library==this)Toast.makeText(app,"操作失败，请检查网络或登录状态",Toast.LENGTH_SHORT).show();
+                });
+            }
+        },"favorite-change").start();
+    }
+
+    private void editFolder(long id){
+        EditText input=new EditText(app);
+        input.setSingleLine();
+        input.setText(id>0?name:"");
+        new android.app.AlertDialog.Builder(app).setTitle(id>0?"重命名收藏夹":"新建私密收藏夹").setView(input)
+            .setNegativeButton("取消",null).setPositiveButton("保存",(d,w)->{
+                String value=input.getText().toString().trim();
+                if(value.isEmpty())return;
+                modify(()->app.api.changeFolder(id,value),()->{if(id>0)name=value;load();});
+            }).show();
+    }
+
+    private void videoMenu(String bv,long aid){
+        long from=folder;
+        long account=owner;
+        if(from<=0 || aid<=0){app.laterMenu(bv,aid,from==LibraryData.LATER);return;}
+        new android.app.AlertDialog.Builder(app).setItems(
+            new String[]{"加入稍后再看","移动到其他收藏夹","取消在此收藏夹中的收藏"},(d,index)->{
+                if(index==0)app.changeLater(bv,aid,false);
+                if(index==2)new android.app.AlertDialog.Builder(app).setMessage("从当前收藏夹移除这个视频？")
+                    .setNegativeButton("取消",null).setPositiveButton("移除",(confirm,w)->
+                        modify(()->app.api.removeFavorite(aid,from),this::load)).show();
+                if(index==1){
+                    java.util.List<String> names=new java.util.ArrayList<>();
+                    java.util.List<Long> ids=new java.util.ArrayList<>();
+                    modify(()->{
+                        JSONArray rows=app.api.getFavoriteFolders();
+                        for(int i=0;rows!=null&&i<rows.length();i++){
+                            JSONObject entry=rows.optJSONObject(i);
+                            if(entry==null)continue;
+                            long id=entry.optLong("id");
+                            if(id<=0||id==from)continue;
+                            ids.add(id);names.add(entry.optString("title"));
+                        }
+                    },()->{
+                        if(names.isEmpty()){Toast.makeText(app,"没有其他收藏夹",Toast.LENGTH_SHORT).show();return;}
+                        new android.app.AlertDialog.Builder(app).setTitle("移动到")
+                            .setItems(names.toArray(new String[0]),(select,i)->
+                                modify(()->app.api.moveFavorite(aid,from,ids.get(i),account),this::load))
+                            .setNegativeButton("取消",null).show();
+                    });
+                }
+            }).setNegativeButton("取消",null).show();
+    }
+
     private void banner(String headline,String note,boolean guest){
         FrameLayout frame=new FrameLayout(app);
         frame.setBackground(rounded(0xff142e4a,22));
@@ -175,6 +263,46 @@ final class Library extends LinearLayout {
         LayoutParams lp=new LayoutParams(-1,-2);lp.bottomMargin=app.dp(20);
         list.addView(frame,lp);
     }
+    private final class LaterCard extends LinearLayout {
+        final TextView heading=text("稍后再看",16,app.ink());
+        final TextView hint=text("长按视频即可加入",12,app.ink());
+        final ImageView arrow=new ImageView(app);
+
+        LaterCard(){
+            super(Library.this.app);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setPadding(app.dp(14),app.dp(12),app.dp(14),app.dp(12));
+            ImageView clock=new ImageView(app);
+            clock.setImageResource(R.drawable.watch_later);
+            addView(clock,app.dp(46),app.dp(46));
+            LinearLayout copy=new LinearLayout(app);
+            copy.setOrientation(VERTICAL);
+            copy.setPadding(app.dp(12),0,app.dp(6),0);
+            heading.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            hint.setPadding(0,app.dp(3),0,0);
+            copy.addView(heading);
+            copy.addView(hint);
+            addView(copy,new LayoutParams(0,-2,1));
+            arrow.setImageResource(R.drawable.chevron_right);
+            addView(arrow,app.dp(28),app.dp(28));
+            setOnClickListener(v->{folder=LibraryData.LATER;name="稍后再看";page=1;load();});
+            paint();
+        }
+        void paint(){
+            boolean dark=app.night;
+            android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                dark?new int[]{0xff1d3c61,0xff1b2b46}:new int[]{0xffd8edff,0xffe9edff});
+            bg.setCornerRadius(app.dp(16));
+            setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x335bafff),bg,null));
+            heading.setTextColor(dark?0xffedf6ff:0xff143963);
+            hint.setTextColor(dark?0xffaccbe9:0xff425f80);
+            arrow.setBackground(app.pill(dark?0x16ffffff:0x99ffffff));
+            arrow.setColorFilter(dark?0xffc6dfff:0xff396594);
+        }
+    }
+
     private void album(VideoGrid grid,JSONObject item,long id,String label,int index){
         LinearLayout card=new LinearLayout(app);
         card.setOrientation(VERTICAL);
@@ -230,9 +358,10 @@ final class Library extends LinearLayout {
         covers.clear();
         long fid=folder;
         int pn=page;
-        String term=keyword;
+        String term=keyword, order=sort;
+        long anchor=allAnchor;
         if(input.hasFocus()){app.hideKeyboardFrom(input);input.clearFocus();}
-        filter.setVisibility(fid>0?VISIBLE:GONE);
+        filter.setVisibility(fid>0||fid==LibraryData.ALL?VISIBLE:GONE);
         input.setText(term);
         input.setSelection(term.length());
         back.setText(fid==0?"‹ 首页":"‹ 收藏夹");
@@ -247,12 +376,18 @@ final class Library extends LinearLayout {
                 JSONObject user=get("/x/web-interface/nav",cookies);
                 long mid=user.optLong("mid");
                 if(!user.optBoolean("isLogin") || mid<=0)throw new SignedOut();
-                JSONObject raw=get(LibraryData.path(fid,mid,pn,term),cookies);
+                if(fid!=0&&owner!=mid){
+                    app.runOnUiThread(()->{if(token==generation){keyword="";folder=0;page=1;restoreY=0;load();}});
+                    return;
+                }
+                JSONObject raw=get(LibraryData.path(fid==LibraryData.ALL?anchor:fid,mid,pn,term,order,fid==LibraryData.ALL),cookies);
+                java.util.List<JSONObject> queue=fid==LibraryData.LATER?LibraryData.queue(raw):java.util.Collections.emptyList();
                 JSONObject data=fid==LibraryData.LATER?LibraryData.later(raw,pn):raw;
                 app.runOnUiThread(()->{
                     if(token!=generation)return;
                     if(fid!=0 && owner!=mid){keyword="";folder=0;page=1;restoreY=0;load();return;}
                     owner=mid;signedIn=true;
+                    laterQueue=queue;
                     display(data);
                     if(restoreY>0){
                         int y=restoreY;restoreY=0;
@@ -276,9 +411,12 @@ final class Library extends LinearLayout {
     void video(VideoGrid grid,JSONObject item,String text,String bv){
         LinearLayout card=new LinearLayout(app);
         card.setOrientation(VERTICAL);
-        card.setOnClickListener(v->app.openPlayer(bv,text));
+        card.setOnClickListener(v->{
+            if(folder==LibraryData.LATER)app.openQueuedVideo(bv,text,laterQueue);
+            else app.openPlayer(bv,text);
+        });
         card.setOnLongClickListener(v->{
-            app.laterMenu(bv,item.optLong("id"),folder==LibraryData.LATER);
+            videoMenu(bv,item.optLong("id"));
             return true;
         });
         FrameLayout frame=new FrameLayout(app){
@@ -321,6 +459,15 @@ final class Library extends LinearLayout {
             pos.leftMargin=pos.bottomMargin=app.dp(4);
             frame.addView(plays,pos);
         }
+        int watched=app.records.percent(bv);
+        if(watched>0){
+            ProgressBar progress=new ProgressBar(app,null,android.R.attr.progressBarStyleHorizontal);
+            progress.setMax(100);
+            progress.setProgress(watched);
+            progress.setProgressTintList(android.content.res.ColorStateList.valueOf(app.accent()));
+            progress.setContentDescription("已观看 "+watched+"%");
+            frame.addView(progress,new FrameLayout.LayoutParams(-1,app.dp(3),Gravity.BOTTOM));
+        }
         card.addView(frame,-1,-2);
         LinearLayout copy=new LinearLayout(app);
         copy.setOrientation(VERTICAL);
@@ -362,6 +509,8 @@ final class Library extends LinearLayout {
     }
     void refreshTheme(View v){
         if(v==this)setBackgroundColor(app.surface());
+        if(v==more){more.setColorFilter(app.ink());return;}
+        if(v instanceof LaterCard){((LaterCard)v).paint();return;}
         if(v==input){
             input.setTextColor(app.ink());
             input.setHintTextColor(app.night?0xffa4b6cc:0xff52697f);
@@ -391,10 +540,23 @@ final class Library extends LinearLayout {
         VideoGrid grid=new VideoGrid(app);
         JSONArray rows=data.optJSONArray(folder==0?"list":"medias");
         if(folder==0){
-            banner("我的片单",(rows==null?0:rows.length())+" 个收藏夹 · 长按视频可加入稍后再看",false);
-            row("◷   稍后再看   ›",v->{folder=LibraryData.LATER;name="稍后再看";page=1;load();});
+            banner("我的片单",(rows==null?0:rows.length())+" 个收藏夹",false);
+            LayoutParams card=new LayoutParams(-1,-2);
+            card.bottomMargin=app.dp(16);
+            list.addView(new LaterCard(),card);
+            JSONObject first=rows==null?null:rows.optJSONObject(0);
+            if(first!=null && first.optLong("id")>0)row("搜索全部收藏夹  ›",v->{
+                allAnchor=first.optLong("id");folder=LibraryData.ALL;name="搜索全部收藏夹";keyword="";page=1;load();
+            });
         }else if(folder==LibraryData.LATER){
             page=data.optInt("page",1);
+            Switch autoplay=new Switch(app);
+            autoplay.setText("连续播放列表");
+            autoplay.setTextColor(app.ink());
+            autoplay.setPadding(app.dp(12),0,app.dp(12),0);
+            autoplay.setChecked(app.records.settings.getBoolean("later_queue",false));
+            autoplay.setOnCheckedChangeListener((v,value)->app.records.settings.edit().putBoolean("later_queue",value).apply());
+            list.addView(autoplay,-1,app.dp(48));
             if(rows!=null && rows.length()>0)row("轻点播放 · 长按移除",null);
         }
         for(int i=0;rows!=null && i<rows.length();i++){

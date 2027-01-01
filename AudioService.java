@@ -19,6 +19,8 @@ public final class AudioService extends Service {
     static final int NOTIF_ID = 2026;
     static final String ACTION_START = "local.quiet.bili.AUDIO_START";
     static final String ACTION_TOGGLE = "local.quiet.bili.AUDIO_TOGGLE";
+    static final String ACTION_PREVIOUS="local.quiet.bili.AUDIO_PREVIOUS";
+    static final String ACTION_NEXT="local.quiet.bili.AUDIO_NEXT";
     static final String ACTION_STOP = "local.quiet.bili.AUDIO_STOP";
     static final String EXTRA_TITLE = "title";
     static final String EXTRA_AUTHOR = "author";
@@ -29,6 +31,7 @@ public final class AudioService extends Service {
         void onStopFromNotification();
         void onPlay(boolean play);
         void onSeek(long ms);
+        void onSkip(int direction);
     }
 
     static volatile Callback callback;
@@ -41,12 +44,14 @@ public final class AudioService extends Service {
             @Override public void onPlay(){Callback c=callback;if(c!=null)c.onPlay(true);}
             @Override public void onPause(){Callback c=callback;if(c!=null)c.onPlay(false);}
             @Override public void onSeekTo(long ms){Callback c=callback;if(c!=null)c.onSeek(ms);}
+            @Override public void onSkipToPrevious(){Callback c=callback;if(c!=null)c.onSkip(-1);}
+            @Override public void onSkipToNext(){Callback c=callback;if(c!=null)c.onSkip(1);}
             @Override public void onStop(){Callback c=callback;if(c!=null)c.onStopFromNotification();stopSelf();}
         });
         session.setActive(true);
     }
 
-    static void startOrUpdate(Context ctx, String title, String author, boolean playing, int pos, int duration, float speed) {
+    static void startOrUpdate(Context ctx, String title, String author, boolean playing, int pos, int duration, float speed, boolean previous, boolean next) {
         Intent i = new Intent(ctx, AudioService.class);
         i.setAction(ACTION_START);
         i.putExtra(EXTRA_TITLE, title == null ? "静哩 · 听视频" : title);
@@ -55,6 +60,8 @@ public final class AudioService extends Service {
         i.putExtra("pos",pos);
         i.putExtra("length",duration);
         i.putExtra("speed",speed);
+        i.putExtra("previous",previous);
+        i.putExtra("next",next);
         try {
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
             else ctx.startService(i);
@@ -81,6 +88,11 @@ public final class AudioService extends Service {
             if (cb != null) cb.onToggleFromNotification();
             return START_NOT_STICKY;
         }
+        if (ACTION_PREVIOUS.equals(action)||ACTION_NEXT.equals(action)){
+            Callback cb=callback;
+            if(cb!=null)cb.onSkip(ACTION_PREVIOUS.equals(action)?-1:1);
+            return START_NOT_STICKY;
+        }
         if (ACTION_STOP.equals(action)) {
             Callback cb = callback;
             if (cb != null) cb.onStopFromNotification();
@@ -97,10 +109,13 @@ public final class AudioService extends Service {
             .putLong(MediaMetadata.METADATA_KEY_DURATION,intent.getIntExtra("length",0)).build());
         session.setPlaybackState(new PlaybackState.Builder()
             .setActions(PlaybackState.ACTION_PLAY|PlaybackState.ACTION_PAUSE|PlaybackState.ACTION_PLAY_PAUSE
-                |PlaybackState.ACTION_SEEK_TO|PlaybackState.ACTION_STOP)
+                |PlaybackState.ACTION_SEEK_TO|PlaybackState.ACTION_STOP
+                |(intent.getBooleanExtra("previous",false)?PlaybackState.ACTION_SKIP_TO_PREVIOUS:0)
+                |(intent.getBooleanExtra("next",false)?PlaybackState.ACTION_SKIP_TO_NEXT:0))
             .setState(playing?PlaybackState.STATE_PLAYING:PlaybackState.STATE_PAUSED,
                 intent.getIntExtra("pos",0),playing?intent.getFloatExtra("speed",1f):0f).build());
-        Notification notif = buildNotification(title, author, playing);
+        Notification notif = buildNotification(title,author,playing,intent.getBooleanExtra("previous",false),
+            intent.getBooleanExtra("next",false));
         try {
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
@@ -120,7 +135,13 @@ public final class AudioService extends Service {
         super.onDestroy();
     }
 
-    private Notification buildNotification(String title, String author, boolean playing) {
+    private Notification.Action skipAction(String action,String label,int icon,int id,int flags){
+        Intent skip=new Intent(this,AudioService.class).setAction(action);
+        PendingIntent pending=PendingIntent.getService(this,id,skip,flags);
+        return new Notification.Action.Builder(icon,label,pending).build();
+    }
+
+    private Notification buildNotification(String title,String author,boolean playing,boolean previous,boolean next) {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm != null && Build.VERSION.SDK_INT >= 26) {
             NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "听视频后台播放", NotificationManager.IMPORTANCE_LOW);
@@ -147,20 +168,24 @@ public final class AudioService extends Service {
             ? new Notification.Builder(this, CHANNEL_ID)
             : new Notification.Builder(this);
 
-        String sub = (playing ? "🎧 听视频播放中" : "🎧 已暂停")
+        String sub = (playing ? "听视频播放中" : "已暂停")
             + (author != null && !author.isEmpty() ? " · " + author : "");
 
+        session.setSessionActivity(openPi);
         b.setSmallIcon(R.drawable.moon_tv_mono)
-            .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0,1))
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentTitle(title != null && !title.isEmpty() ? title : "静哩")
             .setContentText(sub)
             .setOngoing(playing)
-            .setContentIntent(openPi)
-            .addAction(new Notification.Action.Builder(playing?android.R.drawable.ic_media_pause:android.R.drawable.ic_media_play, playing ? "暂停" : "播放", togglePi).build())
-            .addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "退出听视频", stopPi).build());
+            .setContentIntent(openPi);
+        if(previous)b.addAction(skipAction(ACTION_PREVIOUS,"上一集",android.R.drawable.ic_media_previous,4,piFlags));
+        b.addAction(new Notification.Action.Builder(playing?android.R.drawable.ic_media_pause:android.R.drawable.ic_media_play, playing ? "暂停" : "播放", togglePi).build());
+        if(next)b.addAction(skipAction(ACTION_NEXT,"下一集",android.R.drawable.ic_media_next,5,piFlags));
+        b.addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "退出听视频", stopPi).build());
 
+        int[] compact=previous&&next?new int[]{0,1,2}:new int[]{0,1};
+        b.setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(compact));
         return b.build();
     }
 }

@@ -119,6 +119,8 @@ final class SearchPage extends LinearLayout {
         String q = input.getText().toString().trim();
         if (q.isEmpty()) return;
         app.hideKeyboardFrom(input);
+        if(app.tryVideoQuery(q,input))return;
+        app.records.searched(q);
         keyword = q;
         page = 1;
         load();

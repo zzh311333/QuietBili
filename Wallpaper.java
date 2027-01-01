@@ -37,23 +37,75 @@ final class Wallpaper {
                 }
             }).show();
     }
+    void adjust(){
+        String mode=app.night?"night":"day";
+        android.content.SharedPreferences prefs=app.records.settings;
+        android.widget.LinearLayout panel=new android.widget.LinearLayout(app);
+        panel.setOrientation(android.widget.LinearLayout.VERTICAL);
+        panel.setPadding(app.dp(22),app.dp(12),app.dp(22),0);
+        String brightness="wall_dark_"+mode, blur="wall_blur_"+mode;
+        android.widget.SeekBar dark=slider(panel,"压暗程度",85,prefs.getInt(brightness,app.night?28:34));
+        android.widget.SeekBar soft=slider(panel,"模糊程度",30,prefs.getInt(blur,0));
+        new AlertDialog.Builder(app).setTitle(app.night?"夜间壁纸效果":"日间壁纸效果").setView(panel)
+            .setNegativeButton("取消",null).setPositiveButton("应用",(d,w)->{
+                prefs.edit().putInt(brightness,dark.getProgress()).putInt(blur,soft.getProgress()).apply();
+                show((Integer)app.image.getTag());
+            }).show();
+    }
+
+    private android.widget.SeekBar slider(android.widget.LinearLayout panel,String label,int max,int value){
+        android.widget.TextView title=new android.widget.TextView(app);
+        title.setText(label);
+        panel.addView(title);
+        android.widget.SeekBar bar=new android.widget.SeekBar(app);
+        bar.setMax(max);
+        bar.setProgress(value);
+        bar.setContentDescription(label);
+        panel.addView(bar,-1,app.dp(48));
+        return bar;
+    }
+
+    private void shade(int percent){
+        app.image.setColorFilter((Math.round(255*percent/100f)<<24)|0x071528,PorterDuff.Mode.SRC_OVER);
+    }
+
     void show(int resource){
         int token=++generation;
         int slot=app.night?NIGHT:DAY;
         app.image.setTag(resource);
         app.image.setImageDrawable(null);
         app.image.setImageResource(resource);
-        if(app.night)app.image.clearColorFilter();
-        else app.image.setColorFilter(0x590b223b,PorterDuff.Mode.SRC_OVER);
+        String mode=slot==NIGHT?"night":"day";
+        android.content.SharedPreferences prefs=app.records.settings;
+        int darkness=prefs.getInt("wall_dark_"+mode,-1);
+        int blur=prefs.getInt("wall_blur_"+mode,0);
+        shade(darkness>=0?darkness:(slot==NIGHT?0:35));
+        if(android.os.Build.VERSION.SDK_INT>=31){
+            float radius=app.dp(blur);
+            app.image.setRenderEffect(radius>0?RenderEffect.createBlurEffect(radius,radius,Shader.TileMode.CLAMP):null);
+        }
         worker.execute(()->{
-            try(FileInputStream in=file(slot).openRead()){
-                Bitmap bmp=BitmapFactory.decodeStream(in);
-                if(bmp!=null)app.runOnUiThread(()->{
-                    if(app.isDestroyed()||token!=generation)return;
-                    app.image.setImageBitmap(bmp);
-                    app.image.setColorFilter(slot==NIGHT?0x85041024:0x330b223b,PorterDuff.Mode.SRC_OVER);
+            try{
+                Bitmap bmp=null;
+                try(FileInputStream in=file(slot).openRead()){bmp=BitmapFactory.decodeStream(in);}
+                catch(IOException ignored){}
+                boolean custom=bmp!=null;
+                if(android.os.Build.VERSION.SDK_INT<31 && blur>0){
+                    if(bmp==null)bmp=BitmapFactory.decodeResource(app.getResources(),resource);
+                    if(bmp!=null){
+                        int scale=Math.max(2,blur+1);
+                        Bitmap low=Bitmap.createScaledBitmap(bmp,Math.max(1,bmp.getWidth()/scale),Math.max(1,bmp.getHeight()/scale),true);
+                        if(low!=bmp)bmp.recycle();
+                        bmp=low;
+                    }
+                }
+                Bitmap result=bmp;
+                if(result!=null)app.runOnUiThread(()->{
+                    if(app.isDestroyed()||token!=generation){result.recycle();return;}
+                    app.image.setImageBitmap(result);
+                    if(custom)shade(darkness>=0?darkness:(slot==NIGHT?52:20));
                 });
-            }catch(IOException|OutOfMemoryError ignored){} // Keep bundled art.
+            }catch(OutOfMemoryError ignored){} // Keep bundled art.
         });
     }
     void save(int slot,Uri uri){

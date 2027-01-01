@@ -34,6 +34,24 @@ final class Updater {
         }
     }
 
+    static long installedBuild(Context context) {
+        try {
+            android.content.pm.PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+            return Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            return 0;
+        }
+    }
+
+    static boolean releaseIsNewer(String remote, String local, long installed, String notes) {
+        java.util.regex.Matcher marker = java.util.regex.Pattern.compile(
+            "(?m)^Android-Version-Code: ([0-9]{1,10})[ \t]*$").matcher(notes);
+        if (marker.find() && installed > 0) {
+            return Long.parseLong(marker.group(1)) > installed;
+        }
+        return isNewer(remote, local);
+    }
+
     static boolean isNewer(String remote, String local) {
         int[] r = parseVer(remote);
         int[] l = parseVer(local);
@@ -66,6 +84,7 @@ final class Updater {
             Toast.makeText(app, "正在检查更新…", Toast.LENGTH_SHORT).show();
         }
         final String localVer = currentVersion(app);
+        final long installed = installedBuild(app);
         new Thread(() -> {
             try {
                 HttpURLConnection c = (HttpURLConnection) new URL(LATEST_API).openConnection();
@@ -102,7 +121,7 @@ final class Updater {
                     }
                     final String finalApkUrl = apkUrl;
                     final long finalApkSize = apkSize;
-                    if (!isNewer(tag, localVer)) {
+                    if (!releaseIsNewer(tag, localVer, installed, notes)) {
                         if (manual) {
                             app.runOnUiThread(() -> Toast.makeText(app, "当前已是最新版本 (v" + localVer + ")", Toast.LENGTH_SHORT).show());
                         }

@@ -41,7 +41,18 @@ final class Covers {
             if(image!=null)done.accept(image);
         });
     }
-    private static Bitmap fetch(String url)throws IOException{
+    void loadSheet(String raw,Consumer<Bitmap> done){
+        String url=address(raw);
+        if(url==null)return;
+        pool.execute(()->{
+            try{
+                Bitmap bitmap=fetch(url,2048);
+                if(bitmap!=null)done.accept(bitmap);
+            }catch(IOException ignored){}
+        });
+    }
+    private static Bitmap fetch(String url)throws IOException{return fetch(url,720);}
+    private static Bitmap fetch(String url,int maxSide)throws IOException{
         HttpsURLConnection c=(HttpsURLConnection)URI.create(url).toURL().openConnection();
         c.setConnectTimeout(5000);
         c.setReadTimeout(8000);
@@ -63,7 +74,7 @@ final class Covers {
                 BitmapFactory.decodeByteArray(data,0,data.length,opts);
                 if(opts.outWidth<=0 || opts.outHeight<=0)return null;
                 opts.inSampleSize=1;
-                while(Math.max(opts.outWidth,opts.outHeight)/opts.inSampleSize>720)opts.inSampleSize*=2;
+                while(Math.max(opts.outWidth,opts.outHeight)/opts.inSampleSize>maxSide)opts.inSampleSize*=2;
                 opts.inJustDecodeBounds=false;
                 return BitmapFactory.decodeByteArray(data,0,data.length,opts);
             }

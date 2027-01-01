@@ -28,7 +28,7 @@ import java.util.*;
 import org.json.*;
 
 final class PlayerPage extends LinearLayout {
-    private static final int PINK = 0xffFB7299;
+    final int accent;
     private static final float[] SPEEDS = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f};
     private static final String PREF_LONG_PRESS_SPEED = "long_press_speed";
     private static final String PREF_SUBTITLE_SIZE = "subtitle_size";
@@ -74,14 +74,13 @@ final class PlayerPage extends LinearLayout {
     final ScrollView infoScroll;
     final LinearLayout infoBody;
     final TextView fullTitleView, authorView, viewsView, descView;
+    final ImageView authorAvatar;
     final LinearLayout episodeBox;
     final TextView episodeHeaderTitle;
     final TextView prevEpBtn, nextEpBtn, allEpBtn;
     final HorizontalScrollView episodeScroll;
     final LinearLayout episodeRow;
-    final LinearLayout commentSection;
-    final TextView commentHeader;
-    final LinearLayout commentList;
+    final CommentPanel comments;
 
     // Video metadata
     static final class EpisodeItem {
@@ -122,8 +121,6 @@ final class PlayerPage extends LinearLayout {
     BiliApi.SubtitleTrack activeSubtitleTrack;
     List<BiliApi.SubtitleCue> subtitleCues = Collections.emptyList();
     int subtitleSizeIdx;
-    boolean commentsExpanded;
-    boolean commentsLoaded;
 
     // Playback state
     Surface surface;
@@ -161,11 +158,25 @@ final class PlayerPage extends LinearLayout {
         }
     };
 
-    PlayerPage(Main a, String bvid, String initialTitle) {
+    final long requestedCid;
+    JSONObject videoInfo;
+    BiliApi.StreamBundle activeStream;
+    boolean enteringPip, inPip, caching;
+    final ImageView poster;
+    final SeekPreview preview;
+    int swipeAxis, startVolume;
+    float startBrightness, initialBrightness;
+    final android.content.SharedPreferences progress;
+
+    PlayerPage(Main a, String bvid, String initialTitle,long requestedCid) {
         super(a);
         this.app = a;
         this.bvid = bvid;
-        this.prefs = a.getApplicationContext().getSharedPreferences("jingli_prefs", Context.MODE_PRIVATE);
+        this.prefs = a.records.settings;
+        this.progress = a.records.progress;
+        this.accent = a.accent();
+        this.requestedCid = requestedCid;
+        initialBrightness = a.getWindow().getAttributes().screenBrightness;
         this.subtitleSizeIdx = Math.max(0, Math.min(2, prefs.getInt(PREF_SUBTITLE_SIZE, 1)));
         setOrientation(VERTICAL);
         setBackgroundColor(0xff0d0d0d);
@@ -228,9 +239,14 @@ final class PlayerPage extends LinearLayout {
             @Override
             public void onSurfaceTextureUpdated(SurfaceTexture st) {}
         });
+        poster=new ImageView(a);
+        poster.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        poster.setAlpha(.64f);
+        poster.setVisibility(INVISIBLE);
         videoBox.addView(textureView, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
 
         danmakuView = new DanmakuView(a);
+        videoBox.addView(poster,new FrameLayout.LayoutParams(-1,-1));
         videoBox.addView(danmakuView, new FrameLayout.LayoutParams(-1, -1));
 
         subtitleView = new TextView(a);
@@ -250,7 +266,9 @@ final class PlayerPage extends LinearLayout {
         // --- Audio-only (听视频) Overlay ---
         listening=new Listening(this);
         spinner = new ProgressBar(a);
-        videoBox.addView(spinner, new FrameLayout.LayoutParams(a.dp(40), a.dp(40), Gravity.CENTER));
+        videoBox.addView(spinner, new FrameLayout.LayoutParams(a.dp(26), a.dp(26), Gravity.CENTER));
+        spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(accent));
+        preview=new SeekPreview(this);
 
         errorOverlay = new TextView(a);
         errorOverlay.setTextColor(0xffffffff);
@@ -292,21 +310,20 @@ final class PlayerPage extends LinearLayout {
         topTitle.setTextSize(15);
         topTitle.setSingleLine();
         topTitle.setEllipsize(TextUtils.TruncateAt.END);
+        topTitle.setOnLongClickListener(v -> copyText("视频标题", topTitle.getText()));
         topBar.addView(topTitle, new LayoutParams(0, -2, 1));
 
-        listenTopBtn = makeHeaderText("🎧 听视频", 12, v -> toggleAudioOnlyMode());
+        listenTopBtn = makeHeaderText("听视频", 12, v -> toggleAudioOnlyMode());
         listenTopBtn.setTextColor(0xeeffffff);
+        listenTopBtn.setCompoundDrawablePadding(a.dp(3));
+        listenTopBtn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.control_headphones,0,0,0);
         topBar.addView(listenTopBtn, a.dp(66), a.dp(40));
 
-        TextView extBtn = makeHeaderText("浏览器", 12, v -> {
-            try {
-                a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.bilibili.com/video/" + bvid)));
-            } catch (Exception ex) {
-                Toast.makeText(a, "未找到浏览器", Toast.LENGTH_SHORT).show();
-            }
-        });
-        extBtn.setTextColor(0xddffffff);
-        topBar.addView(extBtn, a.dp(54), a.dp(40));
+        TextView extBtn = makeHeaderText("",12,this::playerMenu);
+        extBtn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.more_horizontal,0,0,0);
+        extBtn.setPadding(a.dp(11),0,0,0);
+        extBtn.setContentDescription("播放菜单");
+        topBar.addView(extBtn,a.dp(46),a.dp(40));
         controlsOverlay.addView(topBar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         LinearLayout bottomBar = new LinearLayout(a);
@@ -322,7 +339,7 @@ final class PlayerPage extends LinearLayout {
         row1.setGravity(Gravity.CENTER_VERTICAL);
 
         playPauseBtn = new TextView(a);
-        playPauseBtn.setText("❚❚");
+        paintPlayerControl(playPauseBtn,R.drawable.control_pause,"暂停");
         playPauseBtn.setTextColor(0xffffffff);
         playPauseBtn.setTextSize(16);
         playPauseBtn.setGravity(Gravity.CENTER);
@@ -336,12 +353,13 @@ final class PlayerPage extends LinearLayout {
         row1.addView(timeLabel, -2, -2);
 
         seekBar = new SeekBar(a);
-        seekBar.getProgressDrawable().setTint(PINK);
-        seekBar.getThumb().setTint(PINK);
+        seekBar.getProgressDrawable().setTint(accent);
+        seekBar.getThumb().setTint(accent);
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
                 if (fromUser) {
+                    preview.show(progress);
                     timeLabel.setText(BiliApi.formatMs(progress) + " / " + BiliApi.formatMs(durationMs));
                 }
             }
@@ -353,6 +371,7 @@ final class PlayerPage extends LinearLayout {
             @Override
             public void onStopTrackingTouch(SeekBar sb) {
                 userSeeking = false;
+                preview.hide();
                 seekTo(sb.getProgress());
                 scheduleHideControls();
             }
@@ -397,13 +416,13 @@ final class PlayerPage extends LinearLayout {
         row2.addView(speedBtn, spLp);
 
         fullBtn = new TextView(a);
-        fullBtn.setText("⛶");
+        paintPlayerControl(fullBtn,R.drawable.control_fullscreen,"全屏");
         fullBtn.setTextColor(0xffffffff);
         fullBtn.setTextSize(18);
         fullBtn.setGravity(Gravity.CENTER);
         fullBtn.setPadding(a.dp(10), a.dp(2), a.dp(2), a.dp(2));
         fullBtn.setOnClickListener(v -> toggleFullscreen());
-        row2.addView(fullBtn, -2, -2);
+        row2.addView(fullBtn, a.dp(38), a.dp(34));
 
         refreshDanmakuTogglePill();
         refreshSubtitlePill();
@@ -458,12 +477,20 @@ final class PlayerPage extends LinearLayout {
         videoBox.setOnTouchListener((v, event) -> {
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
+                swipeAxis=0;
                 swipeStartX = event.getX();
                 swipeStartY = event.getY();
                 horizontalSeeking = false;
             } else if (action == MotionEvent.ACTION_MOVE && !longPressing && prepared && durationMs > 0) {
                 float dx = event.getX() - swipeStartX;
                 float dy = event.getY() - swipeStartY;
+                if(swipeAxis==0 && !horizontalSeeking && Math.abs(dy)>touchSlop*1.5f && Math.abs(dy)>Math.abs(dx)*1.3f){
+                    startVerticalGesture(event,gestureDetector);
+                }
+                if(swipeAxis!=0){
+                    adjustVertical(dy);
+                    return true;
+                }
                 if (!horizontalSeeking && Math.abs(dx) > touchSlop * 1.5f && Math.abs(dx) > Math.abs(dy) * 1.3f) {
                     horizontalSeeking = true;
                     userSeeking = true;
@@ -482,13 +509,20 @@ final class PlayerPage extends LinearLayout {
                     swipeTargetPosMs = Math.max(0, Math.min(durationMs, swipeStartPosMs + deltaMs));
                     int diffSec = Math.round((swipeTargetPosMs - swipeStartPosMs) / 1000f);
                     String sign = diffSec >= 0 ? "+" : "";
-                    gestureBadge.setText((diffSec >= 0 ? "⏩ " : "⏪ ") + sign + diffSec + "s   "
+                    gestureBadge.setText((diffSec >= 0 ? "快进 " : "快退 ") + sign + diffSec + "s   "
                         + BiliApi.formatMs(swipeTargetPosMs) + " / " + BiliApi.formatMs(durationMs));
                     gestureBadge.setVisibility(VISIBLE);
                     seekBar.setProgress(swipeTargetPosMs);
                     timeLabel.setText(BiliApi.formatMs(swipeTargetPosMs) + " / " + BiliApi.formatMs(durationMs));
                     return true;
                 }
+            }
+            if(swipeAxis!=0){
+                if(action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL){
+                    swipeAxis=0;
+                    gestureBadge.setVisibility(GONE);
+                }
+                return true;
             }
             if (!horizontalSeeking) {
                 gestureDetector.onTouchEvent(event);
@@ -522,7 +556,7 @@ final class PlayerPage extends LinearLayout {
         favBtn = makeEngageItem(R.drawable.action_star, "收藏", v -> openFavDialog());
         shareBtn = makeEngageItem(R.drawable.action_share, "分享", v -> shareVideo());
         shareBtn.setOnLongClickListener(v -> {copyLink(); return true;});
-        commentBtn = makeEngageItem(R.drawable.action_comment, "评论", v -> toggleComments());
+        commentBtn = makeEngageItem(R.drawable.action_comment, "评论", v -> showComments());
         laterBtn = makeEngageItem(R.drawable.action_later, "稍后看", v -> app.changeLater(bvid, aid, false));
         leftPane.addView(engageBar, -1, a.dp(64));
         addView(leftPane, -1, -2);
@@ -539,17 +573,23 @@ final class PlayerPage extends LinearLayout {
         fullTitleView.setTextColor(0xffffffff);
         fullTitleView.setTextSize(17);
         fullTitleView.setLineSpacing(a.dp(4), 1.0f);
+        fullTitleView.setOnLongClickListener(v -> copyText("视频标题", fullTitleView.getText()));
         infoBody.addView(fullTitleView, -1, -2);
 
         LinearLayout metaRow = new LinearLayout(a);
         metaRow.setGravity(Gravity.CENTER_VERTICAL);
         metaRow.setPadding(0, a.dp(12), 0, a.dp(14));
 
+        authorAvatar=avatar(28);
+        LinearLayout.LayoutParams avatarPos=new LayoutParams(a.dp(28),a.dp(28));
+        avatarPos.rightMargin=a.dp(8);
+        metaRow.addView(authorAvatar,avatarPos);
         authorView = new TextView(a);
         authorView.setTextColor(0xffdddddd);
         authorView.setTextSize(14);
         authorView.setSingleLine();
         authorView.setEllipsize(TextUtils.TruncateAt.END);
+        authorView.setOnLongClickListener(v -> copyText("UP 主名称", currentAuthor));
         metaRow.addView(authorView, new LayoutParams(0, -2, 1));
 
         viewsView = new TextView(a);
@@ -617,25 +657,10 @@ final class PlayerPage extends LinearLayout {
         infoBody.addView(descView, -1, -2);
 
         // Collapsible top comments
-        commentSection = new LinearLayout(a);
-        commentSection.setOrientation(VERTICAL);
-        commentSection.setBackground(pill(0xff121e30, a.dp(18)));
-        LayoutParams csLp = new LayoutParams(-1, -2);
-        csLp.topMargin = a.dp(18);
-
-        commentHeader = new TextView(a);
-        commentHeader.setText("精选评论  ▾");
-        commentHeader.setTextColor(0xffcccccc);
-        commentHeader.setTextSize(13);
-        commentHeader.setPadding(a.dp(14), a.dp(12), a.dp(14), a.dp(12));
-        commentHeader.setOnClickListener(v -> toggleComments());
-        commentSection.addView(commentHeader, -1, -2);
-
-        commentList = new LinearLayout(a);
-        commentList.setOrientation(VERTICAL);
-        commentList.setVisibility(GONE);
-        commentSection.addView(commentList, -1, -2);
-        infoBody.addView(commentSection, csLp);
+        comments=new CommentPanel(this);
+        LayoutParams csLp=new LayoutParams(-1,-2);
+        csLp.topMargin=a.dp(18);
+        infoBody.addView(comments,csLp);
 
         infoScroll.addView(infoBody);
         addView(infoScroll, new LayoutParams(-1, 0, 1));
@@ -659,7 +684,7 @@ final class PlayerPage extends LinearLayout {
         boolean wantSplit = !fullscreen && w > h && w >= app.dp(560);
         splitLandscape = wantSplit;
 
-        if (fullscreen) {
+        if (fullscreen || inPip) {
             setOrientation(VERTICAL);
             engageBar.setVisibility(GONE);
             infoScroll.setVisibility(GONE);
@@ -691,7 +716,133 @@ final class PlayerPage extends LinearLayout {
         return d;
     }
 
-    private TextView makeHeaderText(String text, int sp, OnClickListener click) {
+    private void playerMenu(View anchor){
+        PopupMenu menu=new PopupMenu(app,anchor);
+        menu.getMenu().add("画中画").setOnMenuItemClickListener(item->{openPictureInPicture();return true;});
+        menu.getMenu().add("缓存当前分集").setOnMenuItemClickListener(item->{cacheEpisode();return true;});
+        menu.getMenu().add("浏览器打开").setOnMenuItemClickListener(item->{
+            try{app.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.bilibili.com/video/"+bvid)));}
+            catch(android.content.ActivityNotFoundException e){Toast.makeText(app,"未找到浏览器",Toast.LENGTH_SHORT).show();}
+            return true;
+        });
+        menu.show();
+    }
+
+    private void cacheEpisode(){
+        if(caching || videoInfo==null || currentCid<=0)return;
+        final long cid=currentCid;
+        final int quality=currentQn>0?currentQn:64;
+        final JSONObject info=videoInfo;
+        new AlertDialog.Builder(app).setTitle("缓存当前分集").setMessage("将使用当前网络下载视频和音频，请在 Wi-Fi 下操作。")
+            .setNegativeButton("取消",null).setPositiveButton("开始缓存",(d,w)->{
+                if(caching)return;
+                caching=true;
+                Toast.makeText(app,"开始缓存此分集",Toast.LENGTH_SHORT).show();
+                new Thread(()->{
+                    String msg;
+                    try{app.offline.save(app.api,bvid,cid,quality,info);msg="缓存完成，可从收藏菜单打开";}
+                    catch(Exception e){msg="缓存失败，请检查网络、存储空间或视频权限";}
+                    String feedback=msg;
+                    app.runOnUiThread(()->{
+                        caching=false;
+                        if(!app.isDestroyed())Toast.makeText(app,feedback,Toast.LENGTH_LONG).show();
+                    });
+                },"offline-video").start();
+            }).show();
+    }
+
+    private void openPictureInPicture(){
+        if(audioOnlyMode || !prepared || !app.getPackageManager().hasSystemFeature(
+            android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)){
+            Toast.makeText(app,"当前无法进入画中画",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int width=videoWidth>0?videoWidth:16;
+        int height=videoHeight>0?videoHeight:9;
+        float aspect=Math.max(1f/2.39f,Math.min(2.39f,width/(float)height));
+        android.graphics.Rect bounds=new android.graphics.Rect();
+        videoBox.getGlobalVisibleRect(bounds);
+        android.app.PictureInPictureParams config=pictureParams()
+            .setAspectRatio(new android.util.Rational(Math.round(aspect*1000),1000))
+            .setSourceRectHint(bounds).build();
+        try{
+            enteringPip=true;
+            enteringPip=app.enterPictureInPictureMode(config);
+        }catch(IllegalStateException | IllegalArgumentException e){enteringPip=false;}
+        if(!enteringPip)Toast.makeText(app,"无法开启画中画，请检查系统应用设置",Toast.LENGTH_SHORT).show();
+    }
+
+    private android.app.PictureInPictureParams.Builder pictureParams(){
+        Intent command=new Intent(Main.PIP_TOGGLE).setPackage(app.getPackageName());
+        android.app.PendingIntent pending=android.app.PendingIntent.getBroadcast(app,47,command,
+            android.app.PendingIntent.FLAG_IMMUTABLE|android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+        String text=userWantsPlay?"暂停":"播放";
+        android.graphics.drawable.Icon icon=android.graphics.drawable.Icon.createWithResource(app,
+            userWantsPlay?R.drawable.control_pause:R.drawable.control_play);
+        android.app.RemoteAction toggle=new android.app.RemoteAction(icon,text,text,pending);
+        return new android.app.PictureInPictureParams.Builder().setActions(Collections.singletonList(toggle));
+    }
+
+    void pictureMode(boolean active){
+        inPip=active;
+        enteringPip=false;
+        controlsOverlay.setVisibility(active?GONE:VISIBLE);
+        danmakuView.setVisibility(active?GONE:VISIBLE);
+        videoBox.setClickable(!active);
+        setControlsVisible(!active);
+        updateResponsiveLayout();
+    }
+
+    private void startVerticalGesture(MotionEvent event,GestureDetector gestureDetector){
+        swipeAxis=swipeStartX<videoBox.getWidth()/2f?1:2;
+        android.media.AudioManager audio=(android.media.AudioManager)app.getSystemService(Context.AUDIO_SERVICE);
+        startVolume=audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
+        startBrightness=app.getWindow().getAttributes().screenBrightness;
+        if(startBrightness<0)startBrightness=android.provider.Settings.System.getInt(
+            app.getContentResolver(),android.provider.Settings.System.SCREEN_BRIGHTNESS,128)/255f;
+        MotionEvent cancel=MotionEvent.obtain(event);
+        cancel.setAction(MotionEvent.ACTION_CANCEL);
+        gestureDetector.onTouchEvent(cancel);
+        cancel.recycle();
+    }
+
+    private void adjustVertical(float distance){
+        float delta=-distance/Math.max(1f,videoBox.getHeight());
+        int percent;
+        if(swipeAxis==1){
+            android.view.WindowManager.LayoutParams window=app.getWindow().getAttributes();
+            window.screenBrightness=Math.max(.02f,Math.min(1f,startBrightness+delta));
+            app.getWindow().setAttributes(window);
+            percent=Math.round(100*window.screenBrightness);
+        }else{
+            android.media.AudioManager audio=(android.media.AudioManager)app.getSystemService(Context.AUDIO_SERVICE);
+            int max=audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+            int volume=Math.max(0,Math.min(max,startVolume+Math.round(delta*max)));
+            audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC,volume,0);
+            percent=100*volume/Math.max(1,max);
+        }
+        gestureBadge.setText((swipeAxis==1?"亮度 ":"音量 ")+percent+"%");
+        gestureBadge.setVisibility(VISIBLE);
+    }
+
+    static void paintPlayerControl(TextView view,int icon,String label){
+        if(Integer.valueOf(icon).equals(view.getTag()))return;
+        view.setTag(icon);
+        // A centered drawable stays the same size under every system font.
+        android.graphics.drawable.Drawable glyph=view.getContext().getDrawable(icon);
+        view.setContentDescription(label);
+        view.setBackground(new android.graphics.drawable.InsetDrawable(glyph,0){
+            @Override public void draw(android.graphics.Canvas canvas){
+                android.graphics.Rect bounds=getBounds();
+                int w=glyph.getIntrinsicWidth(), h=glyph.getIntrinsicHeight();
+                int x=bounds.centerX()-w/2, y=bounds.centerY()-h/2;
+                glyph.setBounds(x,y,x+w,y+h);
+                glyph.draw(canvas);
+            }
+        });
+    }
+
+    TextView makeHeaderText(String text, int sp, OnClickListener click) {
         TextView t = new TextView(app);
         t.setText(text);
         t.setTextColor(0xffffffff);
@@ -741,8 +892,8 @@ final class PlayerPage extends LinearLayout {
         t.setText(value);
         t.setContentDescription(label + (count > 0 ? " " + value : ""));
         t.setSelected(active);
-        t.setTextColor(active ? PINK : 0xffbcc3d1);
-        t.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(active ? PINK : 0xffe1e5ed));
+        t.setTextColor(active ? accent : 0xffbcc3d1);
+        t.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(active ? accent : 0xffe1e5ed));
     }
 
     private int aDp(int n) { return app.dp(n); }
@@ -794,7 +945,12 @@ final class PlayerPage extends LinearLayout {
         spinner.setVisibility(VISIBLE);
         new Thread(() -> {
             try {
-                JSONObject info = app.api.getVideoInfo(bvid);
+                long preferred=requestedCid>0?requestedCid:progress.getLong(episodeKey(),0);
+                JSONObject local=app.offline.info(bvid,preferred);
+                JSONObject info;
+                try{info=local!=null?local:app.api.getVideoInfo(bvid);}
+                catch(Exception failure){if(local==null)throw failure;info=local;}
+                final JSONObject details=info;
                 long vAid = info.optLong("aid");
                 long vCid = info.optLong("cid");
                 if(vCid<=0)throw new java.io.IOException();
@@ -802,13 +958,16 @@ final class PlayerPage extends LinearLayout {
                     if (released || token != generation) return;
                     aid = vAid;
                     currentCid = vCid;
-                    long saved=prefs.getLong(episodeKey(),0);
-                    JSONArray parts=info.optJSONArray("pages");
+                    videoInfo=details;
+                    long saved=requestedCid>0?requestedCid:progress.getLong(episodeKey(),details.optLong("cached_cid"));
+                    JSONArray parts=details.optJSONArray("pages");
                     if(parts!=null)for(int i=0;i<parts.length();i++){
                         JSONObject part=parts.optJSONObject(i);
-                        if(saved>0 && part!=null && part.optLong("cid")==saved)currentCid=saved;
+                        if(part==null)continue;
+                        if(requestedCid<0 && i+1==-requestedCid)currentCid=part.optLong("cid",currentCid);
+                        else if(requestedCid>=0 && saved>0 && part.optLong("cid")==saved)currentCid=saved;
                     }
-                    bindVideoInfo(info);
+                    bindVideoInfo(details);
                     resumeEpisode();
                 });
                 // Fetch like/fav status asynchronously so it NEVER delays video playback!
@@ -852,12 +1011,17 @@ final class PlayerPage extends LinearLayout {
         JSONObject owner = info.optJSONObject("owner");
         String uname = owner != null ? owner.optString("name", "未知 UP 主") : "未知 UP 主";
         currentAuthor = uname;
-        authorView.setText("● " + uname);
+        authorView.setText(uname);
+        if(owner!=null)loadAvatar(authorAvatar,owner.optString("face"));
 
         currentCoverUrl = info.optString("pic", "");
         if (!currentCoverUrl.isEmpty()) {
             coverLoader.load(currentCoverUrl, bmp -> app.runOnUiThread(() -> {
-                if (!released) listening.cover.setImageBitmap(bmp);
+                if (!released) {
+                    listening.cover.setImageBitmap(bmp);
+                    poster.setImageBitmap(bmp);
+                    if(!prepared && !audioOnlyMode && !inPip)poster.setVisibility(VISIBLE);
+                }
             }));
         }
 
@@ -875,7 +1039,8 @@ final class PlayerPage extends LinearLayout {
 
         String desc = info.optString("desc", "").trim();
         descView.setText(desc.isEmpty() ? "暂无简介" : desc);
-        commentHeader.setText("精选评论 (" + BiliApi.formatCount(replyCount) + ")  ▾");
+        comments.updateCount();
+        comments.loadIfExpanded();
 
         JSONArray pages = info.optJSONArray("pages");
         episodes.clear();
@@ -991,8 +1156,8 @@ final class PlayerPage extends LinearLayout {
                 pTag.setText((active?"当前 · ":"")+"P"+(i+1));
             }
             EpisodeItem item=episodes.get(i);
-            int saved=prefs.getBoolean("done."+bvid+"."+item.cid,false)?item.durationSec*1000:
-                prefs.getInt("position."+bvid+"."+item.cid,0);
+            int saved=progress.getBoolean("done."+bvid+"."+item.cid,false)?item.durationSec*1000:
+                progress.getInt("position."+bvid+"."+item.cid,0);
             ProgressBar bar=card.findViewWithTag("watch");
             if(bar!=null)bar.setProgress(Math.min(1000,saved/Math.max(1,item.durationSec)));
             if (pName != null) pName.setTextColor(active ? 0xffffffff : 0xffcccccc);
@@ -1014,13 +1179,15 @@ final class PlayerPage extends LinearLayout {
         }
     }
 
-    private void refreshEngageBar() {
+    private void showComments(){comments.toggle();}
+
+    void refreshEngageBar() {
         paintAction(likeBtn, likeCount, isLiked);
         paintAction(coinBtn, coinCount, givenCoins > 0);
         paintAction(favBtn, favCount, isFavoured);
         paintAction(shareBtn, shareCount, false);
         shareBtn.setContentDescription("分享视频，长按复制链接");
-        paintAction(commentBtn, replyCount, commentsExpanded);
+        paintAction(commentBtn, replyCount, comments.commentsExpanded);
     }
 
     private ExoPlayer engine;
@@ -1033,9 +1200,11 @@ final class PlayerPage extends LinearLayout {
     void savePosition(){
         if(currentCid<=0 || finished)return;
         int pos=getCurrentPosMs();
-        android.content.SharedPreferences.Editor progress=prefs.edit().putLong(episodeKey(),currentCid).putInt(positionKey(),pos);
-        if(pos>0)progress.remove("done."+bvid+"."+currentCid);
-        progress.apply();
+        if(!prepared && pos<=0)return;
+        android.content.SharedPreferences.Editor changes=progress.edit().putLong(episodeKey(),currentCid).putInt(positionKey(),pos);
+        if(pos>0)changes.remove("done."+bvid+"."+currentCid);
+        app.records.remember(bvid,currentTitle,currentCoverUrl,currentCid,durationMs,changes);
+        changes.apply();
         if(currentEpisodeIndex<episodeRow.getChildCount()){
             ProgressBar bar=episodeRow.getChildAt(currentEpisodeIndex).findViewWithTag("watch");
             if(bar!=null)bar.setProgress(Math.min(1000,pos/Math.max(1,episodes.get(currentEpisodeIndex).durationSec)));
@@ -1046,7 +1215,7 @@ final class PlayerPage extends LinearLayout {
     private void resumeEpisode(){
         finished=false;
         int length=episodes.isEmpty()?0:episodes.get(currentEpisodeIndex).durationSec*1000;
-        int pos=PlaybackPolicy.resume(prefs.getInt(positionKey(),0),length);
+        int pos=PlaybackPolicy.resume(progress.getInt(positionKey(),0),length);
         durationMs=0;
         seekBar.setProgress(0);
         seekBar.setSecondaryProgress(0);
@@ -1055,6 +1224,7 @@ final class PlayerPage extends LinearLayout {
         if(pos>0)Toast.makeText(app,"继续播放 P"+(currentEpisodeIndex+1)+" · "+BiliApi.formatMs(pos),Toast.LENGTH_SHORT).show();
         loadStream(currentCid,currentQn,pos,false);
         loadCidExtras(currentCid);
+        preview.reset(currentCid);
     }
 
     private void loadStream(long cid,int target,int pos,boolean mp4){
@@ -1073,6 +1243,15 @@ final class PlayerPage extends LinearLayout {
         final JSONObject cached=route==1?lastDashPlayInfo:null;
         new Thread(()->{
             try{
+                BiliApi.StreamBundle local=app.offline.stream(bvid,cid);
+                if(local!=null && route==0 && (target==0 || target==local.qn || videoInfo!=null&&videoInfo.has("cached_cid"))){
+                    app.runOnUiThread(()->{
+                        if(released||token!=generation)return;
+                        qualityBtn.setText("离线");
+                        prepare(local,token);
+                    });
+                    return;
+                }
                 JSONObject data=mp4?app.api.getPlayUrlMp4(bvid,cid,Math.min(64,target>0?target:64)):
                     cached!=null?cached:app.api.getPlayUrlDash(bvid,cid,target>0?target:80);
                 List<BiliApi.QualityOption> qs=BiliApi.extractQualities(data);
@@ -1141,16 +1320,35 @@ final class PlayerPage extends LinearLayout {
         if(engine!=null && engine.getPlaybackState()==Player.STATE_BUFFERING)recover(generation);
     };
 
-    private MediaSource source(DefaultHttpDataSource.Factory http,String url){
-        return new ProgressiveMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(url));
+    private MediaSource source(androidx.media3.datasource.DataSource.Factory data,String url){
+        return new ProgressiveMediaSource.Factory(data).createMediaSource(MediaItem.fromUri(url));
+    }
+
+    private void rebuildForMode(){
+        if(activeStream==null||engine==null)return;
+        pendingMs=getCurrentPosMs();
+        int token=++generation;
+        releasePlayers();
+        prepare(activeStream,token);
     }
 
     private void prepare(BiliApi.StreamBundle stream,int token){
         try{
             DefaultHttpDataSource.Factory http=new DefaultHttpDataSource.Factory()
                 .setDefaultRequestProperties(app.api.mediaHeaders()).setConnectTimeoutMs(6500).setReadTimeoutMs(9000);
-            MediaSource media=source(http,stream.videoUrl);
-            if(stream.audioUrl!=null)media=new MergingMediaSource(true,true,media,source(http,stream.audioUrl));
+            activeStream=stream;
+            androidx.media3.datasource.DataSource.Factory data=new androidx.media3.datasource.DefaultDataSource.Factory(app,http);
+            MediaSource media;
+            if(audioOnlyMode && stream.audioUrl!=null)media=source(data,stream.audioUrl);
+            else{
+                media=source(data,stream.videoUrl);
+                if(stream.audioUrl!=null)media=new MergingMediaSource(true,true,media,source(data,stream.audioUrl));
+            }
+            if(!audioOnlyMode && !inPip && poster.getDrawable()!=null){
+                poster.animate().cancel();
+                poster.setAlpha(.64f);
+                poster.setVisibility(VISIBLE);
+            }
             DefaultLoadControl buffer=new DefaultLoadControl.Builder()
                 .setBufferDurationsMs(15000,45000,1100,2500).build();
             ExoPlayer player=new ExoPlayer.Builder(app.getApplicationContext())
@@ -1164,6 +1362,13 @@ final class PlayerPage extends LinearLayout {
                 private boolean valid(){return !released && token==generation && player==engine;}
                 @Override public void onPlayerError(PlaybackException error){
                     ui.post(()->{if(valid())recover(token);});
+                }
+                @Override public void onRenderedFirstFrame(){
+                    if(valid()){
+                        poster.animate().alpha(0f).setDuration(180).withEndAction(()->{
+                            if(valid()){poster.setVisibility(INVISIBLE);poster.setAlpha(.64f);}
+                        }).start();
+                    }
                 }
                 @Override public void onVideoSizeChanged(VideoSize size){
                     if(valid() && size.width>0 && size.height>0){
@@ -1198,14 +1403,20 @@ final class PlayerPage extends LinearLayout {
                         boolean sleep=audioOnlyMode && (listening.timer.finishEpisode() ||
                             listening.timer.expire(android.os.SystemClock.elapsedRealtime()));
                         finished=true;
-                        prefs.edit().remove(positionKey()).remove(episodeKey()).putBoolean("done."+bvid+"."+currentCid,true).apply();
+                        android.content.SharedPreferences.Editor changes=progress.edit().remove(positionKey()).remove(episodeKey())
+                            .putBoolean("done."+bvid+"."+currentCid,true);
+                        app.records.remember(bvid,currentTitle,currentCoverUrl,currentCid,durationMs,changes);
+                        changes.apply();
                         if(!episodes.isEmpty())paintEpisodeCards();
                         userWantsPlay=false;
                         updatePlayStateUi(false);
                         setControlsVisible(true);
                         ui.post(()->{
-                            if(!sleep && valid() && finished && PlaybackPolicy.hasNext(prefs.getBoolean("autoplay",false),currentEpisodeIndex,episodes.size()))
+                            if(sleep||!valid()||!finished)return;
+                            boolean queue=!app.watchQueue.isEmpty()&&prefs.getBoolean("later_queue",false);
+                            if(PlaybackPolicy.hasNext(queue||prefs.getBoolean("autoplay",false),currentEpisodeIndex,episodes.size()))
                                 switchEpisodeByIndex(currentEpisodeIndex+1);
+                            else if(!audioOnlyMode&&!inPip)app.nextInWatchQueue(bvid);
                         });
                     }
                 }
@@ -1231,10 +1442,12 @@ final class PlayerPage extends LinearLayout {
     }
 
     private void updatePlayStateUi(boolean playing){
-        playPauseBtn.setText(playing?"❚❚":"▶");
+        paintPlayerControl(playPauseBtn,playing?R.drawable.control_pause:R.drawable.control_play,playing?"暂停":"播放");
+        if(inPip)app.setPictureInPictureParams(pictureParams().build());
         if(audioOnlyMode)listening.sync();
         videoBox.setKeepScreenOn(playing && !audioOnlyMode);
-        if(audioOnlyMode)AudioService.startOrUpdate(app,currentTitle,currentAuthor,playing,getCurrentPosMs(),durationMs,playbackSpeed);
+        if(audioOnlyMode)AudioService.startOrUpdate(app,currentTitle,currentAuthor,playing,getCurrentPosMs(),
+            durationMs,playbackSpeed,currentEpisodeIndex>0,currentEpisodeIndex+1<episodes.size());
     }
 
     void setPlaying(boolean play){
@@ -1333,13 +1546,18 @@ final class PlayerPage extends LinearLayout {
         app.root.addView(listening,new FrameLayout.LayoutParams(-1,-1));
         chooseListeningTrack();
         danmakuView.syncPlayback(getCurrentPosMs(),false,playbackSpeed);
-        listenTopBtn.setText("📺 看视频");
-        listenTopBtn.setTextColor(PINK);
+        listenTopBtn.setText("看视频");
+        listenTopBtn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.control_screen,0,0,0);
+        listenTopBtn.setTextColor(accent);
 
-        setVideoEnabled(false);
+        if(activeStream!=null&&activeStream.audioUrl!=null)rebuildForMode();
+        else setVideoEnabled(false);
         AudioService.callback = new AudioService.Callback() {
             @Override public void onToggleFromNotification() {
                 app.runOnUiThread(() -> { if (!released) togglePlayPause(); });
+            }
+            @Override public void onSkip(int direction){
+                if(!released && audioOnlyMode)switchEpisodeByIndex(currentEpisodeIndex+direction);
             }
             @Override public void onPlay(boolean play){if(!released)setPlaying(play);}
             @Override public void onSeek(long ms){if(!released)seekTo((int)ms);}
@@ -1353,6 +1571,12 @@ final class PlayerPage extends LinearLayout {
             }
         };
         applySpeed(prefs.getFloat("listen_speed",videoSpeed));
+        if(android.os.Build.VERSION.SDK_INT>=33 &&
+            app.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED
+            && !prefs.getBoolean("asked_notification",false)){
+            prefs.edit().putBoolean("asked_notification",true).apply();
+            app.requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},130);
+        }
     }
 
     void exitAudioOnlyMode() {
@@ -1367,11 +1591,13 @@ final class PlayerPage extends LinearLayout {
         updateSubtitleAt(getCurrentPosMs());
         textureView.setVisibility(VISIBLE);
         danmakuView.setVisibility(VISIBLE);
-        listenTopBtn.setText("🎧 听视频");
+        listenTopBtn.setText("听视频");
+        listenTopBtn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.control_headphones,0,0,0);
         listenTopBtn.setTextColor(0xeeffffff);
 
         setControlsVisible(true);
-        setVideoEnabled(true);
+        if(activeStream!=null&&activeStream.audioUrl!=null)rebuildForMode();
+        else setVideoEnabled(true);
         updatePlayStateUi(userWantsPlay);
     }
 
@@ -1448,9 +1674,9 @@ final class PlayerPage extends LinearLayout {
 
     private void refreshDanmakuTogglePill() {
         boolean on = danmakuView.enabled;
-        danmakuToggleBtn.setTextColor(on ? PINK : 0xbbffffff);
+        danmakuToggleBtn.setTextColor(on ? accent : 0xbbffffff);
         GradientDrawable bg = pill(on ? 0x33FB7299 : 0x66000000, app.dp(10));
-        bg.setStroke(app.dp(1), on ? PINK : 0x55ffffff);
+        bg.setStroke(app.dp(1), on ? accent : 0x55ffffff);
         danmakuToggleBtn.setBackground(bg);
     }
 
@@ -1458,9 +1684,9 @@ final class PlayerPage extends LinearLayout {
         if(audioOnlyMode)listening.sync();
         boolean active = activeSubtitleTrack != null;
         subtitleBtn.setText(active ? "字幕:开" : "字幕");
-        subtitleBtn.setTextColor(active ? PINK : (subtitleTracks.isEmpty() ? 0x88ffffff : 0xffffffff));
+        subtitleBtn.setTextColor(active ? accent : (subtitleTracks.isEmpty() ? 0x88ffffff : 0xffffffff));
         GradientDrawable bg = pill(active ? 0x33FB7299 : 0x66000000, app.dp(10));
-        bg.setStroke(app.dp(1), active ? PINK : 0x55ffffff);
+        bg.setStroke(app.dp(1), active ? accent : 0x55ffffff);
         subtitleBtn.setBackground(bg);
     }
 
@@ -1702,7 +1928,7 @@ final class PlayerPage extends LinearLayout {
     private void paintAreaBtns(TextView[] btns, int selected) {
         for (int i = 0; i < btns.length; i++) {
             boolean act = i == selected;
-            btns[i].setBackground(pill(act ? PINK : 0x22888888, aDp(8)));
+            btns[i].setBackground(pill(act ? accent : 0x22888888, aDp(8)));
             btns[i].setTextColor(act ? 0xffffffff : 0xff666666);
         }
     }
@@ -1773,7 +1999,7 @@ final class PlayerPage extends LinearLayout {
     void setFullscreen(boolean enable) {
         if (fullscreen == enable) return;
         fullscreen = enable;
-        fullBtn.setText(enable ? "✕" : "⛶");
+        paintPlayerControl(fullBtn,enable?R.drawable.control_shrink:R.drawable.control_fullscreen,enable?"退出全屏":"全屏");
 
         if (enable) {
             app.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
@@ -1906,11 +2132,17 @@ final class PlayerPage extends LinearLayout {
     }
 
     private void copyLink() {
+        copyText("视频链接", "https://www.bilibili.com/video/" + bvid);
+    }
+
+    boolean copyText(String label, CharSequence text) {
+        if (TextUtils.isEmpty(text)) return false;
         ClipboardManager cm = (ClipboardManager) app.getSystemService(Context.CLIPBOARD_SERVICE);
-        if (cm != null) {
-            cm.setPrimaryClip(ClipData.newPlainText("bili", "https://www.bilibili.com/video/" + bvid));
-            Toast.makeText(app, "视频链接已复制", Toast.LENGTH_SHORT).show();
-        }
+        if (cm == null) return false;
+        cm.setPrimaryClip(ClipData.newPlainText(label, text.toString()));
+        if (android.os.Build.VERSION.SDK_INT < 33)
+            Toast.makeText(app, label + "已复制", Toast.LENGTH_SHORT).show();
+        return true;
     }
 
     private void openFavDialog() {
@@ -1966,60 +2198,17 @@ final class PlayerPage extends LinearLayout {
         }).start();
     }
 
-    private void toggleComments() {
-        commentsExpanded = !commentsExpanded;
-        paintAction(commentBtn, replyCount, commentsExpanded);
-        commentHeader.setText("精选评论 (" + BiliApi.formatCount(replyCount) + ")  " + (commentsExpanded ? "▴" : "▾"));
-        commentList.setVisibility(commentsExpanded ? VISIBLE : GONE);
-        if (commentsExpanded && !commentsLoaded && aid > 0) {
-            commentsLoaded = true;
-            commentList.removeAllViews();
-            TextView loading = new TextView(app);
-            loading.setText("正在加载精选评论…");
-            loading.setTextColor(0xff888888);
-            loading.setTextSize(12);
-            loading.setPadding(aDp(14), aDp(10), aDp(14), aDp(12));
-            commentList.addView(loading);
-            new Thread(() -> {
-                List<BiliApi.CommentItem> list = app.api.getTopComments(aid);
-                app.runOnUiThread(() -> {
-                    if (released) return;
-                    commentList.removeAllViews();
-                    if (list.isEmpty()) {
-                        TextView empty = new TextView(app);
-                        empty.setText("暂无热门评论");
-                        empty.setTextColor(0xff777777);
-                        empty.setTextSize(12);
-                        empty.setPadding(aDp(14), aDp(10), aDp(14), aDp(12));
-                        commentList.addView(empty);
-                        return;
-                    }
-                    for (BiliApi.CommentItem c : list) {
-                        LinearLayout item = new LinearLayout(app);
-                        item.setOrientation(VERTICAL);
-                        item.setPadding(aDp(14), aDp(10), aDp(14), aDp(10));
+    ImageView avatar(int size){
+        ImageView image=new ImageView(app);
+        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        image.setImageResource(R.drawable.moon_tv);
+        image.setBackground(pill(0xff25364d,aDp(size)));
+        image.setClipToOutline(true);
+        return image;
+    }
 
-                        TextView name = new TextView(app);
-                        name.setText((c.pinned ? "[置顶] " : "") + c.uname + "   👍 " + BiliApi.formatCount(c.likes));
-                        name.setTextColor(c.pinned ? PINK : 0xffaaaaaa);
-                        name.setTextSize(13);
-                        item.addView(name);
-
-                        TextView body = new TextView(app);
-                        body.setText(c.content);
-                        body.setTextColor(0xffeeeeee);
-                        body.setTextSize(13);
-                        body.setPadding(0, aDp(4), 0, 0);
-                        item.addView(body);
-
-                        View div = new View(app);
-                        div.setBackgroundColor(0x18ffffff);
-                        commentList.addView(div, -1, 1);
-                        commentList.addView(item, -1, -2);
-                    }
-                });
-            }).start();
-        }
+    void loadAvatar(ImageView image,String url){
+        coverLoader.loadSheet(url,bmp->app.runOnUiThread(()->{if(!released)image.setImageBitmap(bmp);}));
     }
 
     // ---------- Lifecycle ----------
@@ -2045,6 +2234,11 @@ final class PlayerPage extends LinearLayout {
 
     void release() {
         savePosition();
+        preview.close();
+        comments.close();
+        android.view.WindowManager.LayoutParams window=app.getWindow().getAttributes();
+        window.screenBrightness=initialBrightness;
+        app.getWindow().setAttributes(window);
         released = true;
         generation++;
         ui.removeCallbacks(tickTask);

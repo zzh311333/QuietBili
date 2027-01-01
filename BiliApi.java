@@ -373,6 +373,18 @@ final class BiliApi {
         return root.getJSONObject("data");
     }
 
+    String videoIdForAid(long aid)throws IOException,JSONException{
+        JSONObject response=requestJson("GET",API+"/x/web-interface/view?aid="+aid,null);
+        String bv=response.getJSONObject("data").getString("bvid");
+        if(!bv.matches("BV[A-Za-z0-9]{10}"))throw new IOException("无效的视频编号");
+        return bv;
+    }
+
+    JSONObject videoShots(String bvid,long cid)throws IOException,JSONException {
+        JSONObject response=requestJson("GET",API+"/x/player/videoshot?bvid="+encodeComponent(bvid)+"&cid="+cid+"&index=1",null);
+        return response.getJSONObject("data");
+    }
+
     JSONObject getPlayUrlDash(String bvid, long cid, int qn) throws IOException, JSONException {
         Map<String, String> params = new HashMap<>();
         params.put("bvid", bvid);
@@ -655,6 +667,35 @@ final class BiliApi {
         return data != null ? data.optJSONArray("list") : null;
     }
 
+    JSONObject favoriteInfo(long id)throws IOException,JSONException{
+        return requestJson("GET",API+"/x/v3/fav/folder/info?media_id="+id,null).getJSONObject("data");
+    }
+
+    void changeFolder(long id,String title)throws IOException,JSONException{
+        String body="title="+encodeComponent(title);
+        if(id>0){
+            JSONObject old=favoriteInfo(id);
+            body+="&media_id="+id+"&intro="+encodeComponent(old.optString("intro"))
+                +"&cover="+encodeComponent(old.optString("cover"))+"&privacy="+((old.getInt("attr")&1)==1?1:0);
+        }else body+="&privacy=1";
+        favoriteChange(id>0?"/x/v3/fav/folder/edit":"/x/v3/fav/folder/add",body);
+    }
+
+    void moveFavorite(long aid,long from,long to,long owner)throws IOException,JSONException{
+        favoriteChange("/x/v3/fav/resource/move","src_media_id="+from+"&tar_media_id="+to+"&mid="+owner+"&resources="+aid+":2");
+    }
+
+    void removeFavorite(long aid,long from)throws IOException,JSONException{
+        favoriteChange("/x/v3/fav/resource/deal","rid="+aid+"&type=2&add_media_ids=&del_media_ids="+from);
+    }
+
+    private void favoriteChange(String path,String fields)throws IOException,JSONException{
+        String csrf=getCookieValue("bili_jct");
+        if(!isLoggedIn()||csrf==null||csrf.isEmpty())throw new IOException("请先登录");
+        JSONObject reply=requestJson("POST",API+path,fields+"&csrf="+encodeComponent(csrf));
+        if(reply.optInt("code",-1)!=0)throw new IOException("收藏夹操作失败");
+    }
+
     void addToFavorite(long aid, long folderId) throws IOException, JSONException {
         String csrf = getCookieValue("bili_jct");
         if (csrf == null || csrf.isEmpty()) throw new IOException("请先登录");
@@ -665,16 +706,41 @@ final class BiliApi {
         }
     }
 
+    void likeComment(long aid, long rpid, boolean like) throws IOException, JSONException {
+        if (aid <= 0 || rpid <= 0) throw new IllegalArgumentException();
+        String csrf = getCookieValue("bili_jct");
+        if (!isLoggedIn() || csrf == null || csrf.isEmpty()) throw new IOException("请先登录");
+        String body = "type=1&oid=" + aid + "&rpid=" + rpid + "&action=" + (like ? 1 : 0)
+            + "&csrf=" + encodeComponent(csrf);
+        JSONObject result = requestJson("POST", API + "/x/v2/reply/action", body);
+        if (result.optInt("code", -1) != 0) throw new IOException("评论点赞失败");
+    }
+
     static final class CommentItem {
+        final long rpid, published;
+        final String avatar;
+        final int replies;
+        boolean liked;
         final String uname;
         final String content;
-        final long likes;
+        long likes;
         final boolean pinned;
-        CommentItem(String uname, String content, long likes, boolean pinned) {
+        CommentItem(long rpid, boolean liked, String uname, String content, long likes, boolean pinned,
+                    String avatar,long published,int replies) {
+            this.avatar=avatar;
+            this.published=published;
+            this.replies=replies;
+            this.rpid = rpid;
+            this.liked = liked;
             this.uname = uname;
             this.content = content;
             this.likes = likes;
             this.pinned = pinned;
+        }
+        void setLiked(boolean value) {
+            if (liked == value) return;
+            likes = Math.max(0, likes + (value ? 1 : -1));
+            liked = value;
         }
     }
 
@@ -708,14 +774,27 @@ final class BiliApi {
         return out;
     }
 
+    List<CommentItem> commentReplies(long aid,long root,int page)throws IOException,JSONException{
+        JSONObject response=requestJson("GET",API+"/x/v2/reply/reply?type=1&oid="+aid+"&root="+root+"&ps=20&pn="+page,null);
+        JSONObject data=response.getJSONObject("data");
+        JSONArray rows=data.optJSONArray("replies");
+        List<CommentItem> items=new ArrayList<>();
+        for(int i=0;rows!=null&&i<rows.length();i++){
+            JSONObject item=rows.optJSONObject(i);
+            if(item!=null)items.add(parseComment(item,false));
+        }
+        return items;
+    }
+
     private static CommentItem parseComment(JSONObject o, boolean pinned) {
         JSONObject member = o.optJSONObject("member");
         JSONObject content = o.optJSONObject("content");
         return new CommentItem(
+            o.optLong("rpid"), o.optInt("action") == 1,
             member != null ? member.optString("uname", "未知用户") : "未知用户",
             content != null ? content.optString("message", "") : "",
             o.optLong("like", 0),
-            pinned
+            pinned, member==null?"":member.optString("avatar"),o.optLong("ctime"),o.optInt("rcount")
         );
     }
 

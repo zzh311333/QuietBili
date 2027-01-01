@@ -119,10 +119,12 @@ final class Listening extends LinearLayout {
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setOnLongClickListener(v->p.copyText("标题",title.getText()));
         controls.addView(title,-1,-2);
         by=label("",13,SOFT);
         by.setSingleLine();
         by.setEllipsize(TextUtils.TruncateAt.END);
+        by.setOnLongClickListener(v->p.copyText("UP 主名称",by.getText()));
         controls.addView(by,-1,dp(26));
         status=button("",v->{if(p.errorOverlay.getVisibility()==VISIBLE)p.errorOverlay.performClick();});
         status.setTextColor(SKY);
@@ -153,8 +155,8 @@ final class Listening extends LinearLayout {
         controls.addView(times,-1,dp(18));
         LinearLayout transport=row();
         transport.addView(button("−15 秒",v->p.seekTo(Math.max(0,p.getCurrentPosMs()-15000))),new LayoutParams(0,-1,1));
-        play=button("▶",v->p.togglePlayPause());
-        play.setBackground(a.pill(SKY));
+        play=button("",v->p.togglePlayPause());
+        play.setBackground(a.pill(a.accent()));
         play.setTextColor(0xff092036);
         play.setTextSize(22);
         transport.addView(play,dp(56),dp(56));
@@ -224,7 +226,16 @@ final class Listening extends LinearLayout {
         rate.setText(PlayerPage.formatSpeed(p.playbackSpeed).replace("x","×"));
         caption.setText(p.activeSubtitleTrack==null?"字幕":"字幕 · 开");
         caption.setTextColor(p.activeSubtitleTrack==null?WHITE:SKY);
-        play.setText(p.userWantsPlay?"Ⅱ":"▶");
+        int icon=p.userWantsPlay?R.drawable.control_pause:R.drawable.control_play;
+        if(!Integer.valueOf(icon).equals(play.getTag())){
+            play.setTag(icon);
+            android.graphics.drawable.Drawable glyph=a.getDrawable(icon).mutate();
+            glyph.setTint(0xff092036);
+            glyph.setBounds(0,0,dp(20),dp(20));
+            // A one-character spacer centers the compound icon in this circular button.
+            play.setText("​");
+            play.setCompoundDrawables(null,glyph,null,null);
+        }
         play.setContentDescription(p.userWantsPlay?"暂停":"播放");
         if(data!=p.subtitleCues){
             data=p.subtitleCues;

@@ -19,6 +19,176 @@ public class Main extends Activity {
     String search;
     boolean night, login;
     BiliApi api;
+    LocalRecords records;
+    OfflineVideo offline;
+    boolean pipClosing;
+    static final String PIP_TOGGLE="local.quiet.bili.PIP_TOGGLE";
+    private final android.content.BroadcastReceiver pipCommands=new android.content.BroadcastReceiver(){
+        @Override public void onReceive(android.content.Context context,Intent intent){
+            if(PIP_TOGGLE.equals(intent.getAction())&&isInPictureInPictureMode()&&playerPage!=null)
+                playerPage.togglePlayPause();
+        }
+    };
+    java.util.List<org.json.JSONObject> watchQueue=java.util.Collections.emptyList();
+
+    boolean nextInWatchQueue(String bv){
+        if(!records.settings.getBoolean("later_queue",false))return false;
+        for(int i=0;i+1<watchQueue.size();i++){
+            if(!watchQueue.get(i).optString("bvid").equals(bv))continue;
+            org.json.JSONObject next=watchQueue.get(i+1);
+            openQueuedVideo(next.optString("bvid"),next.optString("title"),watchQueue);
+            return true;
+        }
+        return false;
+    }
+    int accent(){return records.settings.getInt("accent",0xfffb7299);}
+
+    void appearance(){
+        new android.app.AlertDialog.Builder(this).setTitle("外观")
+            .setItems(new String[]{"主题色","壁纸亮度与模糊","更换首页壁纸"},(d,i)->{
+                if(i==2){wallpaper.menu();return;}
+                if(i==1){wallpaper.adjust();return;}
+                String[] labels={"哔哩粉","天空蓝","薄荷绿"};
+                int[] colors={0xfffb7299,0xff69c9ff,0xff72dfba};
+                new android.app.AlertDialog.Builder(this).setTitle("主题色").setItems(labels,(dialog,choice)->{
+                    records.settings.edit().putInt("accent",colors[choice]).apply();
+                    paintHome();
+                    if(library!=null)library.refreshTheme(library);
+                }).show();
+            }).show();
+    }
+
+    void localList(boolean downloads){
+        java.util.List<org.json.JSONObject> entries=new java.util.ArrayList<>();
+        if(downloads)entries.addAll(offline.items());
+        else for(String bv:records.recent()){
+            org.json.JSONObject entry=records.history(bv);
+            try{entry.put("bvid",bv);}catch(org.json.JSONException ignored){}
+            entries.add(entry);
+        }
+        if(entries.isEmpty()){
+            new android.app.AlertDialog.Builder(this).setTitle(downloads?"离线缓存":"观看历史")
+                .setMessage(downloads?"在播放页菜单缓存当前分集。":"还没有本机观看记录。")
+                .setPositiveButton("关闭",null).show();
+            return;
+        }
+        String[] labels=new String[entries.size()];
+        for(int i=0;i<labels.length;i++){
+            org.json.JSONObject data=entries.get(i);
+            long cid=data.optLong("cached_cid",data.optLong("cid"));
+            String part="";
+            org.json.JSONArray pages=data.optJSONArray("pages");
+            for(int j=0;pages!=null&&j<pages.length();j++){
+                org.json.JSONObject row=pages.optJSONObject(j);
+                if(row!=null&&row.optLong("cid")==cid)part=" · P"+(j+1)+" "+row.optString("part");
+            }
+            int percent=records.percent(data.optString("bvid"));
+            labels[i]=data.optString("title",data.optString("bvid"))+part+(downloads||percent==0?"":" · "+percent+"%");
+        }
+        android.app.AlertDialog list=new android.app.AlertDialog.Builder(this).setTitle(downloads?"离线缓存":"观看历史")
+            .setItems(labels,(d,i)->{
+                org.json.JSONObject data=entries.get(i);
+                openPlayer(data.optString("bvid"),data.optString("title"),data.optLong("cached_cid",data.optLong("cid")));
+            }).setNegativeButton("关闭",null)
+            .setNeutralButton(downloads?"管理缓存":"清除记录",(d,w)->{
+                if(!downloads){clearWatchHistory();return;}
+                new android.app.AlertDialog.Builder(this).setTitle("选择要删除的缓存").setItems(labels,(select,i)->{
+                    org.json.JSONObject data=entries.get(i);
+                    new android.app.AlertDialog.Builder(this).setMessage("删除这个分集的离线缓存？")
+                        .setNegativeButton("取消",null).setPositiveButton("删除",(confirm,button)->new Thread(()->{
+                            offline.remove(data.optString("bvid"),data.optLong("cached_cid"));
+                            runOnUiThread(()->{if(!isDestroyed())localList(true);});
+                        }).start()).show();
+                }).show();
+            }).create();
+        list.show();
+    }
+
+    private void clearWatchHistory(){
+        new android.app.AlertDialog.Builder(this).setMessage("清除本机观看历史和续播进度？")
+            .setNegativeButton("取消",null).setPositiveButton("清除",(d,w)->{
+                records.progress.edit().clear().apply();
+                if(library!=null)library.load();
+            }).show();
+    }
+
+    void searchHistory(){
+        java.util.List<String> terms=records.terms();
+        String[] items=terms.toArray(new String[0]);
+        boolean keep=records.settings.getBoolean("keep_search",true);
+        new android.app.AlertDialog.Builder(this).setTitle("本机搜索记录")
+            .setItems(items,(d,i)->{query.setText(items[i]);submit();})
+            .setPositiveButton(keep?"关闭记录":"开启记录",(d,w)->records.settings.edit().putBoolean("keep_search",!keep).apply())
+            .setNeutralButton("清空",(d,w)->records.searches.edit().clear().apply())
+            .setNegativeButton("取消",null).show();
+    }
+
+    private static final java.util.regex.Pattern BV=java.util.regex.Pattern.compile(
+        "(?<![A-Za-z0-9])BV[A-Za-z0-9]{10}(?![A-Za-z0-9])");
+    private static final java.util.regex.Pattern SHORT=java.util.regex.Pattern.compile(
+        "https?://b23[.]tv/[A-Za-z0-9]+",java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern AV_LINK=java.util.regex.Pattern.compile(
+        "https?://(?:www[.]|m[.])?bilibili[.]com/video/(av[0-9]+)(?![A-Za-z0-9])",
+        java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern AV_PATH=java.util.regex.Pattern.compile("/video/av([0-9]+)(?:/|$)",
+        java.util.regex.Pattern.CASE_INSENSITIVE);
+    boolean resolving;
+    boolean tryVideoQuery(String term,View source){
+        java.util.regex.Matcher direct=BV.matcher(term);
+        if(direct.find()){
+            int part=1;
+            java.util.regex.Matcher matchPart=java.util.regex.Pattern.compile("[?&]p=([0-9]{1,5})(?=[&#\\s]|$)").matcher(term);
+            if(matchPart.find())part=Math.max(1,Integer.parseInt(matchPart.group(1)));
+            openPlayer(direct.group(),"",part>1?-part:0);
+            return true;
+        }
+        java.util.regex.Matcher shortLink=SHORT.matcher(term);
+        java.util.regex.Matcher oldLink=AV_LINK.matcher(term);
+        String link;
+        if(shortLink.find())link=shortLink.group();
+        else if(oldLink.find())link=oldLink.group();
+        else return false;
+        if(resolving)return true;
+        resolving=true;
+        java.lang.ref.WeakReference<View> anchor=new java.lang.ref.WeakReference<>(source);
+        new Thread(()->{
+            String bv=null;
+            try{
+                java.net.URL url=new java.net.URL(link.replaceFirst("^http:","https:"));
+                for(int redirect=0;redirect<4;redirect++){
+                    String host=url.getHost();
+                    if(!"https".equals(url.getProtocol()) || !(host.equals("b23.tv")||host.equals("bilibili.com")||host.endsWith(".bilibili.com")))break;
+                    java.util.regex.Matcher match=BV.matcher(url.getPath());
+                    if(match.find()){bv=match.group();break;}
+                    java.util.regex.Matcher archive=AV_PATH.matcher(url.getPath());
+                    if(archive.find()){
+                        bv=api.videoIdForAid(Long.parseLong(archive.group(1)));
+                        break;
+                    }
+                    javax.net.ssl.HttpsURLConnection connection=(javax.net.ssl.HttpsURLConnection)url.openConnection();
+                    connection.setInstanceFollowRedirects(false);
+                    connection.setConnectTimeout(5000);
+                    connection.setReadTimeout(5000);
+                    try{
+                        int status=connection.getResponseCode();
+                        String next=connection.getHeaderField("Location");
+                        if(status<300||status>=400||next==null)break;
+                        url=new java.net.URL(url,next);
+                    }finally{connection.disconnect();}
+                }
+            }catch(Exception ignored){}
+            String result=bv;
+            runOnUiThread(()->{
+                resolving=false;
+                View view=anchor.get();
+                if(isDestroyed()||view==null||!view.isShown()||playerPage!=null)return;
+                if(result!=null)openPlayer(result,"");
+                else Toast.makeText(this,"无法打开这个短链接",Toast.LENGTH_SHORT).show();
+            });
+        },"resolve-b23").start();
+        return true;
+    }
+
     Library library;
     SearchPage searchPage;
     PlayerPage playerPage;
@@ -75,7 +245,7 @@ public class Main extends Activity {
         query.setHintTextColor(night ? 0xff9db2c8 : 0xff506b80);
         query.setTextColor(ink());
         star.setTextColor(ink());
-        go.setBackground(pill(night ? 0xff315675 : 0xff176da7));
+        go.setBackground(pill(accent()));
     }
 
     @Override
@@ -121,6 +291,11 @@ public class Main extends Activity {
     @Override
     public void onCreate(Bundle b) {
         super.onCreate(b);
+        android.content.IntentFilter pipFilter=new android.content.IntentFilter(PIP_TOGGLE);
+        if(android.os.Build.VERSION.SDK_INT>=33)registerReceiver(pipCommands,pipFilter,RECEIVER_NOT_EXPORTED);
+        else registerReceiver(pipCommands,pipFilter,PIP_TOGGLE,null);
+        records = new LocalRecords(this);
+        offline = new OfflineVideo(getApplicationContext());
         api = new BiliApi(this);
         api.prewarmWbi();
         night = (getResources().getConfiguration().uiMode & 48) == 32;
@@ -139,7 +314,7 @@ public class Main extends Activity {
         logo.setScaleX(1.56f);
         logo.setScaleY(1.56f);
         logo.setOnClickListener(v -> Updater.check(this, true));
-        View.OnLongClickListener customize=v->{dismissKeyboard();wallpaper.menu();return true;};
+        View.OnLongClickListener customize=v->{dismissKeyboard();appearance();return true;};
         logo.setOnLongClickListener(customize);
         home.setOnLongClickListener(customize);
         home.addView(logo, new FrameLayout.LayoutParams(0, 0, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
@@ -172,7 +347,7 @@ public class Main extends Activity {
         go = new View(this) {
             protected void onDraw(Canvas c) {
                 Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-                p.setColor(Color.WHITE);
+                p.setColor(0xff12243a);
                 p.setStyle(Paint.Style.STROKE);
                 p.setStrokeWidth(dp(2));
                 p.setStrokeCap(Paint.Cap.ROUND);
@@ -215,7 +390,7 @@ public class Main extends Activity {
             }
         });
         root.setOnApplyWindowInsetsListener((v, i) -> {
-            if (playerPage != null && playerPage.fullscreen) {
+            if (playerPage != null && (playerPage.fullscreen || playerPage.inPip)) {
                 v.setPadding(0, 0, 0, 0);
             } else {
                 v.setPadding(i.getSystemWindowInsetLeft(), i.getSystemWindowInsetTop(),
@@ -233,6 +408,8 @@ public class Main extends Activity {
                 library=new Library(this);
                 library.folder=b.getLong("folder");
                 library.owner=b.getLong("owner");
+                library.allAnchor=b.getLong("allAnchor");
+                library.sort=b.getString("sort","mtime");
                 library.name=b.getString("folderName","");
                 library.keyword=b.getString("folderQuery","");
                 library.page=b.getInt("page",1);
@@ -241,7 +418,7 @@ public class Main extends Activity {
                 library.load();
             }
             if(b.containsKey("video")){
-                openPlayer(b.getString("video"),b.getString("title",""));
+                openPlayer(b.getString("video"),b.getString("title",""),b.getLong("videoCid"));
                 playerPage.userWantsPlay=false;
             }
         }else Updater.check(this, false);
@@ -257,6 +434,8 @@ public class Main extends Activity {
         }else if(library!=null){
             out.putLong("folder",library.folder);
             out.putLong("owner",library.owner);
+            out.putLong("allAnchor",library.allAnchor);
+            out.putString("sort",library.sort);
             out.putString("folderName",library.name);
             out.putString("folderQuery",library.keyword);
             out.putInt("page",library.page);
@@ -264,6 +443,7 @@ public class Main extends Activity {
         }
         if(playerPage!=null){
             playerPage.savePosition();
+            out.putLong("videoCid",playerPage.currentCid);
             out.putString("video",playerPage.bvid);
             out.putString("title",playerPage.currentTitle);
         }
@@ -290,6 +470,8 @@ public class Main extends Activity {
         String q = query.getText().toString().trim();
         if (q.isEmpty() || searchPage != null) return;
         dismissKeyboard();
+        if(tryVideoQuery(q,query))return;
+        records.searched(q);
         home.setVisibility(View.INVISIBLE);
         searchPage = new SearchPage(this, q);
         root.addView(searchPage, new FrameLayout.LayoutParams(-1, -1));
@@ -314,13 +496,21 @@ public class Main extends Activity {
         library.load();
     }
 
-    void openPlayer(String bvid, String title) {
+    void openPlayer(String bvid, String title) {openPlayer(bvid,title,0);}
+
+    void openPlayer(String bvid,String title,long cid) {
+        watchQueue=java.util.Collections.emptyList();
         if (playerPage != null) closePlayer();
         dismissKeyboard();
-        playerPage = new PlayerPage(this, bvid, title);
+        playerPage = new PlayerPage(this, bvid, title, cid);
         getWindow().setStatusBarColor(0xff000000);
         getWindow().setNavigationBarColor(0xff000000);
         root.addView(playerPage, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    void openQueuedVideo(String bv,String title,java.util.List<org.json.JSONObject> list){
+        openPlayer(bv,title);
+        watchQueue=list;
     }
 
     void closePlayer() {
@@ -464,8 +654,23 @@ public class Main extends Activity {
     }
 
     @Override
+    public void onPictureInPictureModeChanged(boolean inPip,android.content.res.Configuration config){
+        super.onPictureInPictureModeChanged(inPip,config);
+        if(playerPage!=null)playerPage.pictureMode(inPip);
+        root.requestApplyInsets();
+        if(inPip)pipClosing=true;
+    }
+
+    @Override
+    protected void onStop(){
+        super.onStop();
+        if(playerPage!=null&&pipClosing&&!isInPictureInPictureMode()&&!playerPage.audioOnlyMode)
+            playerPage.setPlaying(false);
+    }
+
+    @Override
     protected void onPause() {
-        if (playerPage != null) playerPage.onHostPause();
+        if (playerPage != null && !isInPictureInPictureMode() && !playerPage.enteringPip) playerPage.onHostPause();
         if (web != null) web.onPause();
         super.onPause();
     }
@@ -473,11 +678,14 @@ public class Main extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        pipClosing=false;
+        if(playerPage!=null)playerPage.enteringPip=false;
         if (web != null) web.onResume();
     }
 
     @Override
     protected void onDestroy() {
+        unregisterReceiver(pipCommands);
         Updater.unregister(this);
         closePlayer();
         if (searchPage != null) searchPage.cancel();

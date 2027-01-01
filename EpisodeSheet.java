@@ -53,8 +53,8 @@ final class EpisodeSheet extends Dialog {
 
         void bind(PlayerPage.EpisodeItem item){
             boolean active=player.currentCid==item.cid;
-            int saved=active?player.getCurrentPosMs():player.prefs.getInt("position."+player.bvid+"."+item.cid,0);
-            boolean done=player.prefs.getBoolean("done."+player.bvid+"."+item.cid,false);
+            int saved=active?player.getCurrentPosMs():player.progress.getInt("position."+player.bvid+"."+item.cid,0);
+            boolean done=player.progress.getBoolean("done."+player.bvid+"."+item.cid,false);
             background.setColor(active?0xff203d58:0xff152338);
             number.setText(String.format(Locale.ROOT,"%02d",item.index+1));
             number.setTextColor(active?BLUE:GRAY);
