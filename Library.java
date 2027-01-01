@@ -15,6 +15,7 @@ final class Library extends LinearLayout {
     final ScrollView scroll;
     long folder,owner;
     int restoreY;
+    boolean signedIn;
     int page=1;
     volatile int generation;
     final Covers covers=new Covers();
@@ -33,7 +34,10 @@ final class Library extends LinearLayout {
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         title.setTextSize(18);
         nav.addView(title,new LayoutParams(0,-1,1));
-        nav.addView(a.action("刷新",v->load()),a.dp(76),-1);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        TextView more=a.action("•••",this::menu);
+        more.setContentDescription("收藏设置");
+        nav.addView(more,a.dp(76),-1);
         addView(nav,-1,a.dp(56));
         scroll=new ScrollView(a);
         list=new LinearLayout(a);
@@ -71,10 +75,125 @@ final class Library extends LinearLayout {
         covers.close();
         super.onDetachedFromWindow();
     }
+    private android.graphics.drawable.GradientDrawable rounded(int color,int r){
+        android.graphics.drawable.GradientDrawable d=app.pill(color);
+        d.setCornerRadius(app.dp(r));return d;
+    }
+    private TextView text(String s,int size,int color){
+        TextView t=new TextView(app);
+        t.setText(s);t.setTextSize(size);t.setTextColor(color);return t;
+    }
+    private void menu(View anchor){
+        PopupMenu m=new PopupMenu(app,anchor);
+        m.getMenu().add(0,1,0,"刷新收藏");
+        m.getMenu().add(0,2,1,"检查更新 · v"+Updater.currentVersion(app));
+        if(signedIn)m.getMenu().add(0,3,2,"退出登录");
+        m.setOnMenuItemClickListener(item->{
+            if(item.getItemId()==1)load();
+            if(item.getItemId()==2)Updater.check(app,true);
+            if(item.getItemId()==3)new android.app.AlertDialog.Builder(app)
+                .setMessage("清除静哩中的网页登录状态？")
+                .setNegativeButton("取消",null)
+                .setPositiveButton("退出",(d,w)->{
+                    cancel();list.removeAllViews();folder=owner=0;page=1;signedIn=false;
+                    CookieManager.getInstance().removeAllCookies(done->{if(app.library==this)load();});
+                }).show();
+            return true;
+        });
+        m.show();
+    }
+    private void banner(String headline,String note,boolean guest){
+        FrameLayout frame=new FrameLayout(app);
+        frame.setBackground(rounded(0xff142e4a,22));
+        frame.setClipToOutline(true);
+        frame.setTag("banner");
+        ImageView sea=new ImageView(app){
+            // A wrap-content banner must measure its text, never the full wallpaper.
+            @Override protected void onMeasure(int w,int h){
+                super.onMeasure(w,MeasureSpec.getMode(h)==MeasureSpec.EXACTLY?h:
+                    MeasureSpec.makeMeasureSpec(0,MeasureSpec.EXACTLY));
+            }
+        };
+        sea.setImageResource(R.drawable.sea);
+        sea.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        frame.addView(sea);
+        View tint=new View(app);
+        tint.setBackground(new android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,new int[]{0xed0d213b,0x990d2748,0x25112f50}));
+        frame.addView(tint);
+        LinearLayout col=new LinearLayout(app);
+        col.setOrientation(VERTICAL);
+        col.setGravity(Gravity.CENTER_VERTICAL);
+        col.setPadding(app.dp(20),app.dp(16),app.dp(18),app.dp(16));
+        ImageView tv=new ImageView(app);
+        tv.setImageResource(R.drawable.moon_tv);
+        tv.setScaleX(1.7f);tv.setScaleY(1.7f);
+        col.addView(tv,app.dp(42),app.dp(42));
+        TextView h=text(headline,22,0xffffffff);
+        h.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        h.setPadding(0,app.dp(8),0,app.dp(4));
+        col.addView(h);
+        col.addView(text(note,13,0xffd8ebff));
+        if(guest){
+            TextView sign=text("登录哔哩哔哩  ›",15,0xff0e2947);
+            sign.setGravity(Gravity.CENTER);
+            sign.setBackground(app.pill(0xffafe6ff));
+            sign.setOnClickListener(v->app.openPage("登录后点右侧","https://passport.bilibili.com/login",true));
+            LayoutParams lp=new LayoutParams(app.dp(160),app.dp(46));lp.topMargin=app.dp(22);
+            col.addView(sign,lp);
+        }
+        frame.addView(col,-1,-2);
+        LayoutParams lp=new LayoutParams(-1,-2);lp.bottomMargin=app.dp(20);
+        list.addView(frame,lp);
+    }
+    private void album(VideoGrid grid,JSONObject item,long id,String label,int index){
+        LinearLayout card=new LinearLayout(app);
+        card.setOrientation(VERTICAL);
+        card.setOnClickListener(v->{folder=id;name=label;page=1;load();});
+        int[][] colors={{0xff1b5776,0xff18345e},{0xff735991,0xff362e61},{0xff237678,0xff143e51},{0xffa86461,0xff562e53}};
+        int[] pair=colors[index%colors.length];
+        FrameLayout art=new FrameLayout(app){
+            @Override protected void onMeasure(int w,int h){
+                super.onMeasure(w,MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(w)*10/16,MeasureSpec.EXACTLY));
+            }
+        };
+        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TL_BR,pair);
+        bg.setCornerRadius(app.dp(16));art.setBackground(bg);art.setClipToOutline(true);
+        ImageView pic=new ImageView(app);
+        pic.setImageResource(R.drawable.album);
+        pic.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        art.addView(pic);
+        int token=generation;
+        covers.load(item.optString("cover"),bmp->app.runOnUiThread(()->{
+            if(token!=generation)return;
+            pic.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            pic.setImageBitmap(bmp);
+        }));
+        View shade=new View(app);
+        shade.setBackground(new android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0,0x04000000,0xa8091428}));
+        art.addView(shade);
+        TextView count=text(item.optInt("media_count")+" 项",12,0xffffffff);
+        count.setTag("badge");
+        count.setPadding(app.dp(12),0,app.dp(12),app.dp(9));
+        art.addView(count,new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.START));
+        card.addView(art,-1,-2);
+        TextView nameView=text(label,15,app.ink());
+        nameView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        nameView.setMaxLines(2);
+        nameView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        nameView.setPadding(app.dp(3),app.dp(8),0,0);
+        card.addView(nameView,-1,-2);
+        grid.addView(card,new ViewGroup.LayoutParams(-1,-2));
+    }
     void login(){
-        row("登录后，只显示你创建的收藏夹和其中的视频",null);
-        row("登录哔哩哔哩  ›",v->app.openPage("登录后点右侧","https://passport.bilibili.com/login",true));
-        row("检查更新 (v"+Updater.currentVersion(app)+")",v->Updater.check(app,true));
+        signedIn=false;
+        banner("我的收藏","登录后，在这里打开你的收藏夹。",true);
+        TextView hint=text("登录由哔哩哔哩提供，静哩不会收集你的账号信息。",13,app.ink());
+        hint.setGravity(Gravity.CENTER);
+        hint.setPadding(app.dp(20),app.dp(6),app.dp(20),0);
+        list.addView(hint);
     }
     void load(){
         int token=++generation;
@@ -99,7 +218,7 @@ final class Library extends LinearLayout {
                 app.runOnUiThread(()->{
                     if(token!=generation)return;
                     if(fid!=0 && owner!=mid){back();return;}
-                    owner=mid;
+                    owner=mid;signedIn=true;
                     display(data);
                     if(restoreY>0){
                         int y=restoreY;restoreY=0;
@@ -205,6 +324,11 @@ final class Library extends LinearLayout {
     }
     void refreshTheme(View v){
         if(v==this)setBackgroundColor(app.surface());
+        if("badge".equals(v.getTag()))return;
+        if("banner".equals(v.getTag())){
+            ImageView sea=(ImageView)((FrameLayout)v).getChildAt(0);
+            sea.setImageDrawable(null);sea.setImageResource(R.drawable.sea);return;
+        }
         if(v instanceof TextView){
             TextView label=(TextView)v;
             if("author".equals(v.getTag()))label.setTextColor(app.night?0xffa4b6cc:0xff52697f);
@@ -222,6 +346,8 @@ final class Library extends LinearLayout {
         list.removeAllViews();
         VideoGrid grid=new VideoGrid(app);
         JSONArray rows=data.optJSONArray(folder==0?"list":"medias");
+        if(folder==0 && rows!=null && rows.length()>0)
+            banner("我的片单",rows.length()+" 个收藏夹",false);
         for(int i=0;rows!=null && i<rows.length();i++){
             JSONObject r=rows.optJSONObject(i);
             if(r==null)continue;
@@ -229,7 +355,7 @@ final class Library extends LinearLayout {
             if(folder==0){
                 long id=r.optLong("id");
                 if(id<=0 || r.optLong("mid",owner)!=owner)continue;
-                row(text+"   ·   "+r.optInt("media_count")+" 项",v->{folder=id;name=text;page=1;load();});
+                album(grid,r,id,text,i);
             }else{
                 String bv=r.optString("bvid",r.optString("bv_id"));
                 if(r.optInt("type")!=2 || !bv.matches("BV[A-Za-z0-9]{10}"))continue;
@@ -240,16 +366,6 @@ final class Library extends LinearLayout {
         if(list.getChildCount()==0)row(folder==0?"还没有收藏夹":"本页没有可播放的收藏视频",null);
         if(page>1)row("‹  上一页",v->{page--;load();});
         if(folder!=0 && data.optBoolean("has_more"))row("下一页  ›",v->{page++;load();});
-        if(folder==0){
-            row("检查更新 (v"+Updater.currentVersion(app)+")",v->Updater.check(app,true));
-            row("退出登录",v->new android.app.AlertDialog.Builder(app)
-            .setMessage("清除静哩中的网页登录状态？")
-            .setNegativeButton("取消",null)
-            .setPositiveButton("退出",(d,w)->{
-                cancel();list.removeAllViews();
-                CookieManager.getInstance().removeAllCookies(done->{if(app.library==this)load();});
-            }).show());
-        }
     }
     static class SignedOut extends IOException {}
     static JSONObject get(String path,String cookies)throws Exception{
