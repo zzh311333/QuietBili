@@ -19,7 +19,9 @@ final class Library extends LinearLayout {
     int page=1;
     volatile int generation;
     final Covers covers=new Covers();
-    String name="";
+    String name="",keyword="";
+    final EditText input;
+    final LinearLayout filter;
     static final String API="https://api.bilibili.com";
     Library(Main a){
         super(a);
@@ -39,6 +41,24 @@ final class Library extends LinearLayout {
         more.setContentDescription("收藏设置");
         nav.addView(more,a.dp(76),-1);
         addView(nav,-1,a.dp(56));
+        filter=new LinearLayout(a);
+        filter.setPadding(a.dp(12),0,a.dp(8),a.dp(4));
+        input=new EditText(a);
+        input.setSingleLine();
+        input.setHint("搜索当前收藏夹");
+        input.setPadding(a.dp(16),0,a.dp(10),0);
+        input.setTextSize(15);
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        input.setOnEditorActionListener((v,id,event)->{
+            if(event==null||event.getAction()==KeyEvent.ACTION_DOWN)search(input.getText().toString());
+            return true;
+        });
+        filter.addView(input,new LayoutParams(0,-1,1));
+        filter.addView(a.action("搜索",v->search(input.getText().toString())),a.dp(52),-1);
+        filter.addView(a.action("清空",v->search("")),a.dp(48),-1);
+        filter.setVisibility(GONE);
+        addView(filter,-1,a.dp(52));
+        refreshTheme(input);
         scroll=new ScrollView(a);
         list=new LinearLayout(a);
         list.setOrientation(VERTICAL);
@@ -65,9 +85,16 @@ final class Library extends LinearLayout {
         lp.bottomMargin=app.dp(10);
         list.addView(t,lp);
     }
+    void search(String q){
+        keyword=q.trim();
+        page=1;
+        restoreY=0;
+        load();
+    }
     boolean back(){
+        if(folder>0 && (!keyword.isEmpty() || input.length()>0)){search("");return true;}
         if(folder==0)return false;
-        folder=0;page=1;load();return true;
+        folder=0;page=1;restoreY=0;load();return true;
     }
     void cancel(){generation++;covers.clear();}
     @Override protected void onDetachedFromWindow(){
@@ -87,15 +114,17 @@ final class Library extends LinearLayout {
         PopupMenu m=new PopupMenu(app,anchor);
         m.getMenu().add(0,1,0,"刷新收藏");
         m.getMenu().add(0,2,1,"检查更新 · v"+Updater.currentVersion(app));
+        m.getMenu().add(0,4,2,"更换首页壁纸");
         if(signedIn)m.getMenu().add(0,3,2,"退出登录");
         m.setOnMenuItemClickListener(item->{
+            if(item.getItemId()==4)app.wallpaper.menu();
             if(item.getItemId()==1)load();
             if(item.getItemId()==2)Updater.check(app,true);
             if(item.getItemId()==3)new android.app.AlertDialog.Builder(app)
                 .setMessage("清除静哩中的网页登录状态？")
                 .setNegativeButton("取消",null)
                 .setPositiveButton("退出",(d,w)->{
-                    cancel();list.removeAllViews();folder=owner=0;page=1;signedIn=false;
+                    cancel();list.removeAllViews();folder=owner=0;keyword="";page=1;signedIn=false;
                     CookieManager.getInstance().removeAllCookies(done->{if(app.library==this)load();});
                 }).show();
             return true;
@@ -189,7 +218,8 @@ final class Library extends LinearLayout {
     }
     void login(){
         signedIn=false;
-        banner("我的收藏","登录后，在这里打开你的收藏夹。",true);
+        filter.setVisibility(GONE);
+        banner("我的收藏","登录后打开收藏夹和稍后再看。",true);
         TextView hint=text("登录由哔哩哔哩提供，静哩不会收集你的账号信息。",13,app.ink());
         hint.setGravity(Gravity.CENTER);
         hint.setPadding(app.dp(20),app.dp(6),app.dp(20),0);
@@ -200,6 +230,11 @@ final class Library extends LinearLayout {
         covers.clear();
         long fid=folder;
         int pn=page;
+        String term=keyword;
+        if(input.hasFocus()){app.hideKeyboardFrom(input);input.clearFocus();}
+        filter.setVisibility(fid>0?VISIBLE:GONE);
+        input.setText(term);
+        input.setSelection(term.length());
         back.setText(fid==0?"‹ 首页":"‹ 收藏夹");
         title.setText(fid==0?"我的收藏夹":name);
         list.removeAllViews();
@@ -212,12 +247,11 @@ final class Library extends LinearLayout {
                 JSONObject user=get("/x/web-interface/nav",cookies);
                 long mid=user.optLong("mid");
                 if(!user.optBoolean("isLogin") || mid<=0)throw new SignedOut();
-                String path=fid==0?"/x/v3/fav/folder/created/list-all?up_mid="+mid:
-                    "/x/v3/fav/resource/list?media_id="+fid+"&pn="+pn+"&ps=20&order=mtime&type=0&platform=web";
-                JSONObject data=get(path,cookies);
+                JSONObject raw=get(LibraryData.path(fid,mid,pn,term),cookies);
+                JSONObject data=fid==LibraryData.LATER?LibraryData.later(raw,pn):raw;
                 app.runOnUiThread(()->{
                     if(token!=generation)return;
-                    if(fid!=0 && owner!=mid){back();return;}
+                    if(fid!=0 && owner!=mid){keyword="";folder=0;page=1;restoreY=0;load();return;}
                     owner=mid;signedIn=true;
                     display(data);
                     if(restoreY>0){
@@ -243,6 +277,10 @@ final class Library extends LinearLayout {
         LinearLayout card=new LinearLayout(app);
         card.setOrientation(VERTICAL);
         card.setOnClickListener(v->app.openPlayer(bv,text));
+        card.setOnLongClickListener(v->{
+            app.laterMenu(bv,item.optLong("id"),folder==LibraryData.LATER);
+            return true;
+        });
         FrameLayout frame=new FrameLayout(app){
             @Override protected void onMeasure(int w,int h){
                 super.onMeasure(w,MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(w)*9/16,MeasureSpec.EXACTLY));
@@ -324,6 +362,12 @@ final class Library extends LinearLayout {
     }
     void refreshTheme(View v){
         if(v==this)setBackgroundColor(app.surface());
+        if(v==input){
+            input.setTextColor(app.ink());
+            input.setHintTextColor(app.night?0xffa4b6cc:0xff52697f);
+            input.setBackground(rounded(app.night?0xff1a2a3e:0xffffffff,16));
+            return;
+        }
         if("badge".equals(v.getTag()))return;
         if("banner".equals(v.getTag())){
             ImageView sea=(ImageView)((FrameLayout)v).getChildAt(0);
@@ -346,8 +390,13 @@ final class Library extends LinearLayout {
         list.removeAllViews();
         VideoGrid grid=new VideoGrid(app);
         JSONArray rows=data.optJSONArray(folder==0?"list":"medias");
-        if(folder==0 && rows!=null && rows.length()>0)
-            banner("我的片单",rows.length()+" 个收藏夹",false);
+        if(folder==0){
+            banner("我的片单",(rows==null?0:rows.length())+" 个收藏夹 · 长按视频可加入稍后再看",false);
+            row("◷   稍后再看   ›",v->{folder=LibraryData.LATER;name="稍后再看";page=1;load();});
+        }else if(folder==LibraryData.LATER){
+            page=data.optInt("page",1);
+            if(rows!=null && rows.length()>0)row("轻点播放 · 长按移除",null);
+        }
         for(int i=0;rows!=null && i<rows.length();i++){
             JSONObject r=rows.optJSONObject(i);
             if(r==null)continue;
@@ -363,7 +412,8 @@ final class Library extends LinearLayout {
             }
         }
         if(grid.getChildCount()>0)list.addView(grid,-1,-2);
-        if(list.getChildCount()==0)row(folder==0?"还没有收藏夹":"本页没有可播放的收藏视频",null);
+        else if(folder==LibraryData.LATER)row("暂无可播放视频，长按搜索结果即可添加",null);
+        else if(folder!=0)row(keyword.isEmpty()?"本页没有可播放的收藏视频":"当前收藏夹内没有匹配的视频",null);
         if(page>1)row("‹  上一页",v->{page--;load();});
         if(folder!=0 && data.optBoolean("has_more"))row("下一页  ›",v->{page++;load();});
     }

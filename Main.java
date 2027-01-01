@@ -27,6 +27,41 @@ public class Main extends Activity {
     TextView star;
     View go;
 
+    final Wallpaper wallpaper = new Wallpaper(this);
+
+    @Override protected void onActivityResult(int request,int result,Intent data) {
+        super.onActivityResult(request,result,data);
+        if ((request==Wallpaper.DAY || request==Wallpaper.NIGHT) && result==RESULT_OK &&
+                data!=null && data.getData()!=null && "content".equals(data.getData().getScheme()))
+            wallpaper.save(request,data.getData());
+    }
+
+    void laterMenu(String bv,long id,boolean remove) {
+        new android.app.AlertDialog.Builder(this)
+            .setItems(new String[]{remove?"从稍后再看移除":"加入稍后再看"},(dialog,i)->changeLater(bv,id,remove))
+            .setNegativeButton("取消",null).show();
+    }
+
+    void changeLater(String bv,long id,boolean remove) {
+        Library origin=library;
+        new Thread(()->{
+            try{
+                api.changeLater(bv,id,remove);
+                runOnUiThread(()->{
+                    if(isDestroyed())return;
+                    Toast.makeText(this,remove?"已从稍后再看移除":"已加入稍后再看",Toast.LENGTH_SHORT).show();
+                    if(remove && origin!=null && origin==library && library.folder==LibraryData.LATER){
+                        library.restoreY=library.scroll.getScrollY();
+                        library.load();
+                    }
+                });
+            }catch(Exception e){
+                String msg=api.isLoggedIn()?"操作失败，请检查网络或重新登录后重试":"请先点首页 ☆ 登录哔哩哔哩";
+                runOnUiThread(()->{if(!isDestroyed())Toast.makeText(this,msg,Toast.LENGTH_LONG).show();});
+            }
+        }).start();
+    }
+
     private void paintHome() {
         int sky = night ? 0xff050d1e : 0xff0074c6;
         if (playerPage == null) {
@@ -34,12 +69,8 @@ public class Main extends Activity {
             getWindow().setNavigationBarColor(night ? 0xff050d1e : 0xff12384f);
         }
         root.setBackgroundColor(sky);
-        if (night) image.clearColorFilter();
-        else image.setColorFilter(0x590b223b, PorterDuff.Mode.SRC_OVER);
-        image.setImageDrawable(null);
         int id = getResources().getConfiguration().orientation == 2 ? R.drawable.sea : R.drawable.portrait;
-        image.setImageResource(id);
-        image.setTag(id);
+        wallpaper.show(id);
         bar.setBackground(pill(night ? 0xf51b2a40 : 0xf5eff5f9));
         query.setHintTextColor(night ? 0xff9db2c8 : 0xff506b80);
         query.setTextColor(ink());
@@ -108,6 +139,9 @@ public class Main extends Activity {
         logo.setScaleX(1.56f);
         logo.setScaleY(1.56f);
         logo.setOnClickListener(v -> Updater.check(this, true));
+        View.OnLongClickListener customize=v->{dismissKeyboard();wallpaper.menu();return true;};
+        logo.setOnLongClickListener(customize);
+        home.setOnLongClickListener(customize);
         home.addView(logo, new FrameLayout.LayoutParams(0, 0, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -158,8 +192,7 @@ public class Main extends Activity {
             boolean wide = getResources().getConfiguration().orientation == 2;
             int asset = wide ? R.drawable.sea : R.drawable.portrait;
             if (!Integer.valueOf(asset).equals(image.getTag())) {
-                image.setImageResource(asset);
-                image.setTag(asset);
+                wallpaper.show(asset);
             }
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) bar.getLayoutParams();
             int width = Math.min(dp(540), Math.round((r - l) * (wide ? .61f : .88f)));
@@ -201,6 +234,7 @@ public class Main extends Activity {
                 library.folder=b.getLong("folder");
                 library.owner=b.getLong("owner");
                 library.name=b.getString("folderName","");
+                library.keyword=b.getString("folderQuery","");
                 library.page=b.getInt("page",1);
                 library.restoreY=b.getInt("scroll");
                 root.addView(library);
@@ -224,6 +258,7 @@ public class Main extends Activity {
             out.putLong("folder",library.folder);
             out.putLong("owner",library.owner);
             out.putString("folderName",library.name);
+            out.putString("folderQuery",library.keyword);
             out.putInt("page",library.page);
             out.putInt("scroll",library.scroll.getScrollY());
         }

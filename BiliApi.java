@@ -594,6 +594,16 @@ final class BiliApi {
         }
     }
 
+    void changeLater(String bv,long id,boolean remove)throws IOException,JSONException {
+        String csrf=getCookieValue("bili_jct");
+        if(!isLoggedIn() || csrf==null || csrf.isEmpty())throw new IOException("请先登录");
+        if(id<=0)id=getVideoInfo(bv).optLong("aid");
+        if(id<=0)throw new IOException("无法识别视频");
+        JSONObject result=requestJson("POST",API+"/x/v2/history/toview/"+(remove?"del":"add"),
+            "aid="+id+"&csrf="+encodeComponent(csrf));
+        if(result.optInt("code",-1)!=0)throw new IOException("稍后再看操作失败");
+    }
+
     void likeVideo(long aid, boolean like) throws IOException, JSONException {
         String csrf = getCookieValue("bili_jct");
         if (csrf == null || csrf.isEmpty()) throw new IOException("请先登录");

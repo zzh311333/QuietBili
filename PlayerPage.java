@@ -70,7 +70,7 @@ final class PlayerPage extends LinearLayout {
     final Covers coverLoader = new Covers();
 
     final LinearLayout engageBar;
-    final TextView likeBtn, commentBtn, shareBtn, favBtn, listenEngageBtn;
+    final TextView likeBtn, commentBtn, shareBtn, favBtn, laterBtn;
     final ScrollView infoScroll;
     final LinearLayout infoBody;
     final TextView fullTitleView, authorView, viewsView, descView;
@@ -475,7 +475,7 @@ final class PlayerPage extends LinearLayout {
                 }
                 if (horizontalSeeking) {
                     float width = Math.max(1, videoBox.getWidth());
-                    float spanMs = Math.min(120_000f, Math.max(60_000f, durationMs * 0.25f));
+                    float spanMs = 1.15f * Math.min(120_000f, Math.max(60_000f, durationMs * 0.25f));
                     int deltaMs = Math.round(((event.getX() - swipeStartX) / width) * spanMs);
                     swipeTargetPosMs = Math.max(0, Math.min(durationMs, swipeStartPosMs + deltaMs));
                     int diffSec = Math.round((swipeTargetPosMs - swipeStartPosMs) / 1000f);
@@ -519,12 +519,12 @@ final class PlayerPage extends LinearLayout {
         commentBtn = makeEngageItem("💬 0", v -> toggleComments());
         shareBtn = makeEngageItem("↗ 分享", v -> copyLink());
         favBtn = makeEngageItem("☆ 0", v -> openFavDialog());
-        listenEngageBtn = makeEngageItem("🎧 听视频", v -> toggleAudioOnlyMode());
+        laterBtn = makeEngageItem("稍后看", v -> app.changeLater(bvid, aid, false));
         engageBar.addView(likeBtn, new LayoutParams(0, -2, 1));
         engageBar.addView(commentBtn, new LayoutParams(0, -2, 1));
         engageBar.addView(shareBtn, new LayoutParams(0, -2, 1));
         engageBar.addView(favBtn, new LayoutParams(0, -2, 1));
-        engageBar.addView(listenEngageBtn, new LayoutParams(0, -2, 1));
+        engageBar.addView(laterBtn, new LayoutParams(0, -2, 1));
         leftPane.addView(engageBar, -1, -2);
         addView(leftPane, -1, -2);
 
@@ -1304,8 +1304,6 @@ final class PlayerPage extends LinearLayout {
         danmakuView.syncPlayback(getCurrentPosMs(),false,playbackSpeed);
         listenTopBtn.setText("📺 看视频");
         listenTopBtn.setTextColor(PINK);
-        listenEngageBtn.setText("📺 看视频");
-        listenEngageBtn.setTextColor(PINK);
 
         setVideoEnabled(false);
         AudioService.callback = new AudioService.Callback() {
@@ -1340,8 +1338,6 @@ final class PlayerPage extends LinearLayout {
         danmakuView.setVisibility(VISIBLE);
         listenTopBtn.setText("🎧 听视频");
         listenTopBtn.setTextColor(0xeeffffff);
-        listenEngageBtn.setText("🎧 听视频");
-        listenEngageBtn.setTextColor(0xffcccccc);
 
         setControlsVisible(true);
         setVideoEnabled(true);

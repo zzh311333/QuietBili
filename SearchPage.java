@@ -289,6 +289,7 @@ final class SearchPage extends LinearLayout {
         LinearLayout card = new LinearLayout(app);
         card.setOrientation(VERTICAL);
         card.setOnClickListener(v -> app.openPlayer(item.bvid, item.title));
+        card.setOnLongClickListener(v -> {app.laterMenu(item.bvid,0,false);return true;});
 
         FrameLayout frame = new FrameLayout(app) {
             @Override
