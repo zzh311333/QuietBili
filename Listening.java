@@ -293,52 +293,53 @@ final class Listening extends LinearLayout {
             paintLine((TextView)transcript.getChildAt(j),j+transcript.getFirstVisiblePosition());
     }
     void options(boolean sleep){
-        Dialog sheet=new Dialog(a,android.R.style.Theme_Material_NoActionBar);
-        dialog=sheet;
         LinearLayout box=new LinearLayout(a);
         box.setOrientation(VERTICAL);
-        box.setPadding(dp(20),dp(16),dp(20),dp(16));
-        box.setBackground(a.pill(0xff17283e));
-        ((GradientDrawable)box.getBackground()).setCornerRadius(dp(24));
-        box.addView(label(sleep?"睡眠定时":"播放速度",18,WHITE),-1,dp(38));
+        box.setPadding(dp(16),dp(8),dp(16),dp(10));
+        ScrollView scroll=new ScrollView(a);
+        scroll.addView(box);
+        Dialog sheet=new JingliDialog(a).setTitle(sleep?"睡眠定时":"播放速度").setView(scroll)
+            .setNegativeButton("关闭",null).create();
+        dialog=sheet;
         int[] minutes={10,15,30,45,60,90,-1,0};
         float[] speeds={.5f,.75f,1,1.25f,1.5f,1.75f,2,2.5f,3};
         LinearLayout row=null;
         for(int i=0;i<(sleep?minutes.length:speeds.length);i++){
             if(i%3==0){
-                row=row();box.addView(row,-1,dp(54));
+                row=row();
+                box.addView(row,-1,-2);
             }
             final int n=i;
             TextView t=button(sleep?(i==6?"本集结束":i==7?"取消定时":minutes[i]+" 分钟"):PlayerPage.formatSpeed(speeds[i]).replace("x","×"),v->{
                 if(sleep)timer.set(minutes[n],SystemClock.elapsedRealtime());
-                else {p.applySpeed(speeds[n]);p.prefs.edit().putFloat("listen_speed",speeds[n]).apply();}
+                else{
+                    p.applySpeed(speeds[n]);
+                    p.prefs.edit().putFloat("listen_speed",speeds[n]).apply();
+                }
                 sheet.dismiss();
                 sync();
             });
-            boolean selected=sleep?i==6&&timer.remaining(SystemClock.elapsedRealtime())<0:speeds[i]==p.playbackSpeed;
-            t.setBackground(a.pill(selected?SKY:0xff263c56));
-            if(selected)t.setTextColor(0xff0a192c);
-            LayoutParams lp=new LayoutParams(0,dp(44),1);
-            lp.leftMargin=lp.rightMargin=dp(4);
-            row.addView(t,lp);
+            long remaining=timer.remaining(SystemClock.elapsedRealtime());
+            boolean selected=sleep?i==6&&remaining<0||i==7&&remaining==0:speeds[i]==p.playbackSpeed;
+            t.setSelected(selected);
+            addOption(row,t,selected);
         }
         if(sleep){
             TextView custom=button("自定义",v->{sheet.dismiss();customTimer();});
-            custom.setBackground(a.pill(0xff263c56));
-            LayoutParams lp=new LayoutParams(0,dp(44),1);
-            lp.leftMargin=lp.rightMargin=dp(4);
-            row.addView(custom,lp);
+            addOption(row,custom,false);
         }
-        ScrollView scroll=new ScrollView(a);scroll.addView(box);
-        sheet.setContentView(scroll);
-        Window win=sheet.getWindow();
-        win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        win.setGravity(Gravity.BOTTOM);
-        win.setDimAmount(.5f);
-        win.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-        sheet.setCanceledOnTouchOutside(true);
         sheet.show();
-        win.setLayout(Math.min(dp(500),a.root.getWidth()),-2);
+    }
+
+    private void addOption(LinearLayout row,TextView item,boolean selected){
+        item.setTextColor(selected?(a.night?0xff101e31:Color.WHITE):JingliDialog.ink(a));
+        item.setBackground(JingliDialog.ripple(a,selected?JingliDialog.highlight(a):JingliDialog.raised(a),12));
+        item.setMinHeight(dp(44));
+        item.setPadding(dp(4),dp(6),dp(4),dp(6));
+        LayoutParams lp=new LayoutParams(0,-2,1);
+        lp.leftMargin=lp.rightMargin=dp(4);
+        lp.bottomMargin=dp(8);
+        row.addView(item,lp);
     }
 
     private void customTimer(){
@@ -346,7 +347,7 @@ final class Listening extends LinearLayout {
         input.setInputType(InputType.TYPE_CLASS_NUMBER);
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(3)});
         input.setHint("1 到 180 分钟");
-        android.app.AlertDialog d=new android.app.AlertDialog.Builder(a)
+        android.app.AlertDialog d=new JingliDialog(a)
             .setTitle("多少分钟后暂停？").setView(input)
             .setNegativeButton("取消",null).setPositiveButton("开始",null).create();
         dialog=d;

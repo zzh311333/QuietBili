@@ -44,7 +44,9 @@ final class CommentPanel extends LinearLayout {
     private int aDp(int value){return app.dp(value);}
 
     private void paintCommentLike(TextView button, BiliApi.CommentItem c) {
-        int color = c.liked ? player.accent : 0xffa6b8cd;
+        boolean replyDialog=Boolean.TRUE.equals(button.getTag());
+        int color=c.liked?(replyDialog?JingliDialog.highlight(app):player.accent):
+            (replyDialog?JingliDialog.soft(app):0xffa6b8cd);
         button.setSelected(c.liked);
         button.setText(BiliApi.formatCount(c.likes));
         button.setTextColor(color);
@@ -85,8 +87,9 @@ final class CommentPanel extends LinearLayout {
         }).start();
     }
 
-    private TextView commentLikeButton(BiliApi.CommentItem c) {
+    private TextView commentLikeButton(BiliApi.CommentItem c,boolean replyDialog) {
         TextView button = new TextView(app);
+        button.setTag(replyDialog);
         android.graphics.drawable.Drawable thumb = app.getDrawable(R.drawable.action_like).mutate();
         thumb.setBounds(0, 0, aDp(16), aDp(16));
         button.setCompoundDrawables(thumb, null, null, null);
@@ -157,19 +160,20 @@ final class CommentPanel extends LinearLayout {
         player.loadAvatar(picture,comment.avatar);
         TextView name=new TextView(app);
         name.setText((comment.pinned?"[置顶] ":"")+comment.uname);
-        name.setTextColor(comment.pinned?player.accent:0xffa6b8cd);
+        name.setTextColor(comment.pinned?(target==commentList?player.accent:JingliDialog.highlight(app)):
+            (target==commentList?0xffa6b8cd:JingliDialog.soft(app)));
         name.setTextSize(13);
         name.setSingleLine();
         name.setEllipsize(TextUtils.TruncateAt.END);
         name.setGravity(Gravity.CENTER_VERTICAL);
         name.setOnLongClickListener(v->player.copyText("评论作者",comment.uname));
         head.addView(name,new LinearLayout.LayoutParams(0,aDp(44),1));
-        head.addView(commentLikeButton(comment),-2,-2);
+        head.addView(commentLikeButton(comment,target!=commentList),-2,-2);
         item.addView(head,-1,-2);
 
         TextView body=new TextView(app);
         body.setText(comment.content);
-        body.setTextColor(0xffeeeeee);
+        body.setTextColor(target==commentList?0xffeeeeee:JingliDialog.ink(app));
         body.setTextSize(14);
         body.setOnLongClickListener(v->player.copyText("评论",comment.content));
         item.addView(body,-1,-2);
@@ -181,7 +185,7 @@ final class CommentPanel extends LinearLayout {
             date.setText(new java.text.SimpleDateFormat("yyyy-MM-dd",Locale.getDefault())
                 .format(new Date(comment.published*1000L)));
             date.setTextSize(11);
-            date.setTextColor(0xffa6b8cd);
+            date.setTextColor(target==commentList?0xffa6b8cd:JingliDialog.soft(app));
             footer.addView(date);
         }
         if(allowReplies&&comment.replies>0){
@@ -201,9 +205,9 @@ final class CommentPanel extends LinearLayout {
         ScrollView scroll=new ScrollView(app);
         LinearLayout list=new LinearLayout(app);
         list.setOrientation(VERTICAL);
-        list.setBackgroundColor(0xff162033);
+        list.setBackgroundColor(JingliDialog.surface(app));
         scroll.addView(list);
-        AlertDialog dialog=new AlertDialog.Builder(app).setTitle("评论回复").setView(scroll)
+        AlertDialog dialog=new JingliDialog(app).setTitle("评论回复").setView(scroll)
             .setNegativeButton("关闭",null).show();
         replies=dialog;
         addComment(list,root,false);
@@ -212,7 +216,7 @@ final class CommentPanel extends LinearLayout {
 
     private void fetchReplies(AlertDialog dialog,LinearLayout list,BiliApi.CommentItem root,int page){
         TextView next=player.makeHeaderText("正在加载回复…",13,null);
-        next.setTextColor(0xffe1e5ed);
+        next.setTextColor(JingliDialog.soft(app));
         list.addView(next,-1,aDp(48));
         long video=player.aid;
         new Thread(()->{
@@ -229,7 +233,7 @@ final class CommentPanel extends LinearLayout {
                         list.removeView(v);
                         fetchReplies(dialog,list,root,rows==null?page:page+1);
                     });
-                    retry.setTextColor(player.accent);
+                    retry.setTextColor(JingliDialog.highlight(app));
                     list.addView(retry,-1,aDp(48));
                 }else if(rows.isEmpty()&&page==1){
                     next.setText("暂无可见回复");

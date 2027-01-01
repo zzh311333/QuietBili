@@ -1,0 +1,20 @@
+<resources>
+    <style name="JingliDialogLight" parent="android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:colorBackground">#F9FCFF</item>
+        <item name="android:textColorPrimary">#182E46</item>
+        <item name="android:textColorSecondary">#506782</item>
+        <item name="android:colorAccent">#17619A</item>
+        <item name="android:windowMinWidthMajor">0dp</item>
+        <item name="android:windowMinWidthMinor">0dp</item>
+    </style>
+    <style name="JingliDialogDark" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:colorBackground">#162438</item>
+        <item name="android:textColorPrimary">#EDF5FF</item>
+        <item name="android:textColorSecondary">#A9BED6</item>
+        <item name="android:colorAccent">#9AD5FF</item>
+        <item name="android:windowMinWidthMajor">0dp</item>
+        <item name="android:windowMinWidthMinor">0dp</item>
+    </style>
+</resources>

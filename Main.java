@@ -44,13 +44,13 @@ public class Main extends Activity {
     int accent(){return records.settings.getInt("accent",0xfffb7299);}
 
     void appearance(){
-        new android.app.AlertDialog.Builder(this).setTitle("外观")
+        new JingliDialog(this).setTitle("外观")
             .setItems(new String[]{"主题色","壁纸亮度与模糊","更换首页壁纸"},(d,i)->{
                 if(i==2){wallpaper.menu();return;}
                 if(i==1){wallpaper.adjust();return;}
                 String[] labels={"哔哩粉","天空蓝","薄荷绿"};
                 int[] colors={0xfffb7299,0xff69c9ff,0xff72dfba};
-                new android.app.AlertDialog.Builder(this).setTitle("主题色").setItems(labels,(dialog,choice)->{
+                new JingliDialog(this).setTitle("主题色").setItems(labels,(dialog,choice)->{
                     records.settings.edit().putInt("accent",colors[choice]).apply();
                     paintHome();
                     if(library!=null)library.refreshTheme(library);
@@ -67,7 +67,7 @@ public class Main extends Activity {
             entries.add(entry);
         }
         if(entries.isEmpty()){
-            new android.app.AlertDialog.Builder(this).setTitle(downloads?"离线缓存":"观看历史")
+            new JingliDialog(this).setTitle(downloads?"离线缓存":"观看历史")
                 .setMessage(downloads?"在播放页菜单缓存当前分集。":"还没有本机观看记录。")
                 .setPositiveButton("关闭",null).show();
             return;
@@ -85,16 +85,16 @@ public class Main extends Activity {
             int percent=records.percent(data.optString("bvid"));
             labels[i]=data.optString("title",data.optString("bvid"))+part+(downloads||percent==0?"":" · "+percent+"%");
         }
-        android.app.AlertDialog list=new android.app.AlertDialog.Builder(this).setTitle(downloads?"离线缓存":"观看历史")
+        android.app.AlertDialog list=new JingliDialog(this).setTitle(downloads?"离线缓存":"观看历史")
             .setItems(labels,(d,i)->{
                 org.json.JSONObject data=entries.get(i);
                 openPlayer(data.optString("bvid"),data.optString("title"),data.optLong("cached_cid",data.optLong("cid")));
             }).setNegativeButton("关闭",null)
             .setNeutralButton(downloads?"管理缓存":"清除记录",(d,w)->{
                 if(!downloads){clearWatchHistory();return;}
-                new android.app.AlertDialog.Builder(this).setTitle("选择要删除的缓存").setItems(labels,(select,i)->{
+                new JingliDialog(this).setTitle("选择要删除的缓存").setItems(labels,(select,i)->{
                     org.json.JSONObject data=entries.get(i);
-                    new android.app.AlertDialog.Builder(this).setMessage("删除这个分集的离线缓存？")
+                    new JingliDialog(this).danger().setTitle("删除缓存").setMessage("删除这个分集的离线缓存？")
                         .setNegativeButton("取消",null).setPositiveButton("删除",(confirm,button)->new Thread(()->{
                             offline.remove(data.optString("bvid"),data.optLong("cached_cid"));
                             runOnUiThread(()->{if(!isDestroyed())localList(true);});
@@ -105,7 +105,7 @@ public class Main extends Activity {
     }
 
     private void clearWatchHistory(){
-        new android.app.AlertDialog.Builder(this).setMessage("清除本机观看历史和续播进度？")
+        new JingliDialog(this).danger().setTitle("清除观看历史").setMessage("清除本机观看历史和续播进度？")
             .setNegativeButton("取消",null).setPositiveButton("清除",(d,w)->{
                 records.progress.edit().clear().apply();
                 if(library!=null)library.load();
@@ -116,7 +116,7 @@ public class Main extends Activity {
         java.util.List<String> terms=records.terms();
         String[] items=terms.toArray(new String[0]);
         boolean keep=records.settings.getBoolean("keep_search",true);
-        new android.app.AlertDialog.Builder(this).setTitle("本机搜索记录")
+        new JingliDialog(this).setTitle("本机搜索记录")
             .setItems(items,(d,i)->{query.setText(items[i]);submit();})
             .setPositiveButton(keep?"关闭记录":"开启记录",(d,w)->records.settings.edit().putBoolean("keep_search",!keep).apply())
             .setNeutralButton("清空",(d,w)->records.searches.edit().clear().apply())
@@ -206,10 +206,11 @@ public class Main extends Activity {
             wallpaper.save(request,data.getData());
     }
 
-    void laterMenu(String bv,long id,boolean remove) {
-        new android.app.AlertDialog.Builder(this)
-            .setItems(new String[]{remove?"从稍后再看移除":"加入稍后再看"},(dialog,i)->changeLater(bv,id,remove))
-            .setNegativeButton("取消",null).show();
+    void laterMenu(String bv,long id,boolean remove,String title){
+        new ActionSheet(this,"稍后再看",title)
+            .action(remove?R.drawable.sheet_remove:R.drawable.action_later,
+                remove?"从稍后再看移除":"加入稍后再看",null,remove,()->changeLater(bv,id,remove))
+            .show();
     }
 
     void changeLater(String bv,long id,boolean remove) {

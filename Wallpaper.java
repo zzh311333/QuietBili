@@ -1,6 +1,5 @@
 package local.quiet.bili;
 
-import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.*;
 import android.media.ExifInterface;
@@ -21,7 +20,7 @@ final class Wallpaper {
         return new AtomicFile(new File(app.getFilesDir(),slot==DAY?"day.jpg":"night.jpg"));
     }
     void menu(){
-        new AlertDialog.Builder(app).setTitle("首页壁纸")
+        new JingliDialog(app).setTitle("首页壁纸")
             .setItems(new String[]{"选择日间壁纸","选择夜间壁纸","恢复默认日间壁纸","恢复默认夜间壁纸"},(d,i)->{
                 int slot=i%2==0?DAY:NIGHT;
                 if(i<2){
@@ -29,7 +28,7 @@ final class Wallpaper {
                     try{app.startActivityForResult(pick,slot);}
                     catch(android.content.ActivityNotFoundException e){toast("没有可用的图片选择器");}
                 }else{
-                    new AlertDialog.Builder(app).setMessage("恢复默认壁纸？原照片会保留。")
+                    new JingliDialog(app).setMessage("恢复默认壁纸？原照片会保留。")
                         .setPositiveButton("恢复",(dlg,w)->worker.execute(()->{
                             file(slot).delete();
                             changed("已恢复默认壁纸");
@@ -46,7 +45,7 @@ final class Wallpaper {
         String brightness="wall_dark_"+mode, blur="wall_blur_"+mode;
         android.widget.SeekBar dark=slider(panel,"压暗程度",85,prefs.getInt(brightness,app.night?28:34));
         android.widget.SeekBar soft=slider(panel,"模糊程度",30,prefs.getInt(blur,0));
-        new AlertDialog.Builder(app).setTitle(app.night?"夜间壁纸效果":"日间壁纸效果").setView(panel)
+        new JingliDialog(app).setTitle(app.night?"夜间壁纸效果":"日间壁纸效果").setView(panel)
             .setNegativeButton("取消",null).setPositiveButton("应用",(d,w)->{
                 prefs.edit().putInt(brightness,dark.getProgress()).putInt(blur,soft.getProgress()).apply();
                 show((Integer)app.image.getTag());

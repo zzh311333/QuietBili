@@ -131,7 +131,7 @@ final class Updater {
                         if (app.isFinishing() || app.isDestroyed()) return;
                         String msg = "当前版本：v" + localVer + "\n最新版本：" + (tag.startsWith("v") ? tag : "v" + tag);
                         if (!notes.isEmpty()) msg += "\n\n" + notes;
-                        AlertDialog.Builder b = new AlertDialog.Builder(app)
+                        AlertDialog.Builder b = new JingliDialog(app)
                             .setTitle("发现新版本 · " + title)
                             .setMessage(msg)
                             .setNegativeButton("稍后", null);
@@ -164,7 +164,7 @@ final class Updater {
 
     private static void startInstallFlow(Main app, String apkUrl, long expectedSize) {
         if (Build.VERSION.SDK_INT >= 26 && !app.getPackageManager().canRequestPackageInstalls()) {
-            new AlertDialog.Builder(app)
+            new JingliDialog(app)
                 .setTitle("需要安装权限")
                 .setMessage("请先允许「静哩」安装未知应用，开启后返回再次点击更新即可。")
                 .setNegativeButton("取消", null)
@@ -195,7 +195,7 @@ final class Updater {
         box.addView(bar, blp);
 
         final boolean[] cancelled = {false};
-        AlertDialog dialog = new AlertDialog.Builder(app)
+        AlertDialog dialog = new JingliDialog(app)
             .setTitle("正在下载更新")
             .setView(box)
             .setCancelable(false)

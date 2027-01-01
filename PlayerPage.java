@@ -717,15 +717,16 @@ final class PlayerPage extends LinearLayout {
     }
 
     private void playerMenu(View anchor){
-        PopupMenu menu=new PopupMenu(app,anchor);
-        menu.getMenu().add("画中画").setOnMenuItemClickListener(item->{openPictureInPicture();return true;});
-        menu.getMenu().add("缓存当前分集").setOnMenuItemClickListener(item->{cacheEpisode();return true;});
-        menu.getMenu().add("浏览器打开").setOnMenuItemClickListener(item->{
-            try{app.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.bilibili.com/video/"+bvid)));}
-            catch(android.content.ActivityNotFoundException e){Toast.makeText(app,"未找到浏览器",Toast.LENGTH_SHORT).show();}
-            return true;
-        });
-        menu.show();
+        new ActionSheet(app,"播放菜单",currentTitle)
+            .action(R.drawable.sheet_pip,"画中画",this::openPictureInPicture)
+            .action(R.drawable.sheet_offline,"缓存当前分集",this::cacheEpisode)
+            .action(R.drawable.sheet_link,"在浏览器打开",()->{
+                try{
+                    app.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.bilibili.com/video/"+bvid)));
+                }catch(android.content.ActivityNotFoundException e){
+                    Toast.makeText(app,"未找到浏览器",Toast.LENGTH_SHORT).show();
+                }
+            }).show();
     }
 
     private void cacheEpisode(){
@@ -733,7 +734,7 @@ final class PlayerPage extends LinearLayout {
         final long cid=currentCid;
         final int quality=currentQn>0?currentQn:64;
         final JSONObject info=videoInfo;
-        new AlertDialog.Builder(app).setTitle("缓存当前分集").setMessage("将使用当前网络下载视频和音频，请在 Wi-Fi 下操作。")
+        new JingliDialog(app).setTitle("缓存当前分集").setMessage("将使用当前网络下载视频和音频，请在 Wi-Fi 下操作。")
             .setNegativeButton("取消",null).setPositiveButton("开始缓存",(d,w)->{
                 if(caching)return;
                 caching=true;
@@ -1739,7 +1740,7 @@ final class PlayerPage extends LinearLayout {
                 checked = i + 1;
             }
         }
-        AlertDialog choice=new AlertDialog.Builder(app)
+        AlertDialog choice=new JingliDialog(app)
             .setTitle("选择字幕")
             .setSingleChoiceItems(labels, checked, (d, which) -> {
                 d.dismiss();
@@ -1918,7 +1919,7 @@ final class PlayerPage extends LinearLayout {
         typeRow.addView(cbBottom, new LayoutParams(0, -2, 1));
         panel.addView(typeRow, -1, -2);
 
-        new AlertDialog.Builder(app)
+        new JingliDialog(app)
             .setTitle("弹幕设置")
             .setView(sv)
             .setPositiveButton("完成", null)
@@ -1928,8 +1929,8 @@ final class PlayerPage extends LinearLayout {
     private void paintAreaBtns(TextView[] btns, int selected) {
         for (int i = 0; i < btns.length; i++) {
             boolean act = i == selected;
-            btns[i].setBackground(pill(act ? accent : 0x22888888, aDp(8)));
-            btns[i].setTextColor(act ? 0xffffffff : 0xff666666);
+            btns[i].setBackground(JingliDialog.ripple(app,act?JingliDialog.highlight(app):JingliDialog.raised(app),10));
+            btns[i].setTextColor(act?(app.night?0xff101e31:Color.WHITE):JingliDialog.ink(app));
         }
     }
 
@@ -1955,7 +1956,7 @@ final class PlayerPage extends LinearLayout {
             labels[i] = q.label;
             if (q.qn == currentQn) checked = i;
         }
-        new AlertDialog.Builder(app)
+        new JingliDialog(app)
             .setTitle("选择清晰度")
             .setSingleChoiceItems(labels, checked, (d, which) -> {
                 d.dismiss();
@@ -1978,7 +1979,7 @@ final class PlayerPage extends LinearLayout {
             if (Math.abs(SPEEDS[i] - playbackSpeed) < 0.01f) checked = i;
         }
         float lpSpeed = getLongPressSpeed();
-        new AlertDialog.Builder(app)
+        new JingliDialog(app)
             .setTitle("播放倍速")
             .setSingleChoiceItems(labels, checked, (d, which) -> {
                 d.dismiss();
@@ -2071,7 +2072,7 @@ final class PlayerPage extends LinearLayout {
                     }
                     String[] choices = coinLimit - given > 1
                         ? new String[]{"1 枚硬币", "2 枚硬币"} : new String[]{"1 枚硬币"};
-                    new AlertDialog.Builder(app)
+                    new JingliDialog(app)
                         .setTitle("投币后无法撤回")
                         .setSingleChoiceItems(choices, 0, null)
                         .setNegativeButton("取消", null)
@@ -2167,7 +2168,7 @@ final class PlayerPage extends LinearLayout {
                 }
                 app.runOnUiThread(() -> {
                     if (released) return;
-                    new AlertDialog.Builder(app)
+                    new JingliDialog(app)
                         .setTitle("添加到收藏夹")
                         .setItems(names, (d, which) -> addFav(ids[which]))
                         .show();

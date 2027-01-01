@@ -119,43 +119,52 @@ final class Library extends LinearLayout {
         t.setText(s);t.setTextSize(size);t.setTextColor(color);return t;
     }
     private void menu(View anchor){
-        PopupMenu m=new PopupMenu(app,anchor);
-        m.getMenu().add(0,1,0,"刷新收藏");
-        m.getMenu().add(0,2,1,"检查更新 · v"+Updater.currentVersion(app));
-        m.getMenu().add(0,4,2,"外观");
-        m.getMenu().add(0,5,3,"观看历史");
-        m.getMenu().add(0,6,4,"离线缓存");
-        m.getMenu().add(0,7,5,"本机搜索记录");
+        ActionSheet menu=new ActionSheet(app,folder>0?"收藏夹菜单":"收藏菜单",folder>0?name:null);
+        menu.group("收藏夹").action(R.drawable.sheet_refresh,"刷新收藏",this::load);
         if(signedIn){
-            m.getMenu().add(0,8,6,"新建收藏夹");
-            if(folder>0)m.getMenu().add(0,9,7,"重命名当前收藏夹");
-            if(folder>0||folder==LibraryData.ALL)m.getMenu().add(0,10,8,"排序");
+            if(folder>0||folder==LibraryData.ALL)menu.action(R.drawable.sheet_sort,"排序",this::chooseSort);
+            menu.action(R.drawable.sheet_folder,"新建收藏夹",()->editFolder(0));
+            if(folder>0)menu.action(R.drawable.sheet_edit,"重命名当前收藏夹",()->editFolder(folder));
         }
-        if(signedIn)m.getMenu().add(0,3,2,"退出登录");
-        m.setOnMenuItemClickListener(item->{
-            if(item.getItemId()==4)app.appearance();
-            if(item.getItemId()==5)app.localList(false);
-            if(item.getItemId()==6)app.localList(true);
-            if(item.getItemId()==7)app.searchHistory();
-            if(item.getItemId()==8)editFolder(0);
-            if(item.getItemId()==9)editFolder(folder);
-            if(item.getItemId()==10)new android.app.AlertDialog.Builder(app).setTitle("排序")
-                .setItems(new String[]{"最近收藏","最新发布","播放量"},(d,i)->{
-                    sort=new String[]{"mtime","pubtime","view"}[i];page=1;load();
-                }).show();
-            if(item.getItemId()==1)load();
-            if(item.getItemId()==2)Updater.check(app,true);
-            if(item.getItemId()==3)new android.app.AlertDialog.Builder(app)
-                .setMessage("清除静哩中的网页登录状态？")
-                .setNegativeButton("取消",null)
-                .setPositiveButton("退出",(d,w)->{
-                    cancel();list.removeAllViews();folder=owner=0;keyword="";page=1;signedIn=false;
-                    CookieManager.getInstance().removeAllCookies(done->{if(app.library==this)load();});
-                }).show();
-            return true;
-        });
-        m.show();
+        menu.group("本机")
+            .action(R.drawable.sheet_history,"观看历史",()->app.localList(false))
+            .action(R.drawable.sheet_offline,"离线缓存",()->app.localList(true))
+            .action(R.drawable.sheet_search,"本机搜索记录",app::searchHistory)
+            .group("应用")
+            .action(R.drawable.sheet_appearance,"外观",app::appearance)
+            .action(R.drawable.sheet_update,"检查更新","当前 v"+Updater.currentVersion(app),false,()->Updater.check(app,true));
+        if(signedIn)menu.action(R.drawable.sheet_logout,"退出登录",null,true,this::logOut);
+        menu.show();
     }
+
+    private void chooseSort(){
+        String[] values={"mtime","pubtime","view"};
+        int checked=sort.equals(values[1])?1:sort.equals(values[2])?2:0;
+        new JingliDialog(app).setTitle("收藏夹排序")
+            .setSingleChoiceItems(new String[]{"最近收藏","最新发布","播放量"},checked,(d,i)->{
+                d.dismiss();
+                sort=values[i];
+                page=1;
+                load();
+            }).setNegativeButton("取消",null).show();
+    }
+
+    private void logOut(){
+        new JingliDialog(app).danger()
+            .setTitle("退出登录")
+            .setMessage("清除静哩中的网页登录状态？")
+            .setNegativeButton("取消",null)
+            .setPositiveButton("退出",(d,w)->{
+                cancel();
+                list.removeAllViews();
+                folder=owner=0;
+                keyword="";
+                page=1;
+                signedIn=false;
+                CookieManager.getInstance().removeAllCookies(done->{if(app.library==this)load();});
+            }).show();
+    }
+
     private interface Change {void run()throws Exception;}
 
     private void modify(Change change,Runnable success){
@@ -178,7 +187,7 @@ final class Library extends LinearLayout {
         EditText input=new EditText(app);
         input.setSingleLine();
         input.setText(id>0?name:"");
-        new android.app.AlertDialog.Builder(app).setTitle(id>0?"重命名收藏夹":"新建私密收藏夹").setView(input)
+        new JingliDialog(app).setTitle(id>0?"重命名收藏夹":"新建私密收藏夹").setView(input)
             .setNegativeButton("取消",null).setPositiveButton("保存",(d,w)->{
                 String value=input.getText().toString().trim();
                 if(value.isEmpty())return;
@@ -186,37 +195,47 @@ final class Library extends LinearLayout {
             }).show();
     }
 
-    private void videoMenu(String bv,long aid){
+    private void videoMenu(String bv,long aid,String title){
         long from=folder;
         long account=owner;
-        if(from<=0 || aid<=0){app.laterMenu(bv,aid,from==LibraryData.LATER);return;}
-        new android.app.AlertDialog.Builder(app).setItems(
-            new String[]{"加入稍后再看","移动到其他收藏夹","取消在此收藏夹中的收藏"},(d,index)->{
-                if(index==0)app.changeLater(bv,aid,false);
-                if(index==2)new android.app.AlertDialog.Builder(app).setMessage("从当前收藏夹移除这个视频？")
+        if(from<=0||aid<=0){
+            app.laterMenu(bv,aid,from==LibraryData.LATER,title);
+            return;
+        }
+        new ActionSheet(app,"收藏操作",title)
+            .action(R.drawable.action_later,"加入稍后再看",()->app.changeLater(bv,aid,false))
+            .action(R.drawable.sheet_move,"移动到其他收藏夹",()->chooseFolder(aid,from,account))
+            .action(R.drawable.sheet_remove,"从当前收藏夹移除",null,true,()->
+                new JingliDialog(app).danger().setTitle("移除收藏")
+                    .setMessage("确定从当前收藏夹移除这个视频？")
                     .setNegativeButton("取消",null).setPositiveButton("移除",(confirm,w)->
-                        modify(()->app.api.removeFavorite(aid,from),this::load)).show();
-                if(index==1){
-                    java.util.List<String> names=new java.util.ArrayList<>();
-                    java.util.List<Long> ids=new java.util.ArrayList<>();
-                    modify(()->{
-                        JSONArray rows=app.api.getFavoriteFolders();
-                        for(int i=0;rows!=null&&i<rows.length();i++){
-                            JSONObject entry=rows.optJSONObject(i);
-                            if(entry==null)continue;
-                            long id=entry.optLong("id");
-                            if(id<=0||id==from)continue;
-                            ids.add(id);names.add(entry.optString("title"));
-                        }
-                    },()->{
-                        if(names.isEmpty()){Toast.makeText(app,"没有其他收藏夹",Toast.LENGTH_SHORT).show();return;}
-                        new android.app.AlertDialog.Builder(app).setTitle("移动到")
-                            .setItems(names.toArray(new String[0]),(select,i)->
-                                modify(()->app.api.moveFavorite(aid,from,ids.get(i),account),this::load))
-                            .setNegativeButton("取消",null).show();
-                    });
-                }
-            }).setNegativeButton("取消",null).show();
+                        modify(()->app.api.removeFavorite(aid,from),this::load)).show())
+            .show();
+    }
+
+    private void chooseFolder(long aid,long from,long account){
+        java.util.List<String> names=new java.util.ArrayList<>();
+        java.util.List<Long> ids=new java.util.ArrayList<>();
+        modify(()->{
+            JSONArray rows=app.api.getFavoriteFolders();
+            for(int i=0;rows!=null&&i<rows.length();i++){
+                JSONObject entry=rows.optJSONObject(i);
+                if(entry==null)continue;
+                long id=entry.optLong("id");
+                if(id<=0||id==from)continue;
+                ids.add(id);
+                names.add(entry.optString("title"));
+            }
+        },()->{
+            if(names.isEmpty()){
+                Toast.makeText(app,"没有其他收藏夹",Toast.LENGTH_SHORT).show();
+                return;
+            }
+            new JingliDialog(app).setTitle("移动到收藏夹")
+                .setItems(names.toArray(new String[0]),(select,i)->
+                    modify(()->app.api.moveFavorite(aid,from,ids.get(i),account),this::load))
+                .setNegativeButton("取消",null).show();
+        });
     }
 
     private void banner(String headline,String note,boolean guest){
@@ -426,7 +445,7 @@ final class Library extends LinearLayout {
             else app.openPlayer(bv,text);
         });
         card.setOnLongClickListener(v->{
-            videoMenu(bv,item.optLong("id"));
+            videoMenu(bv,item.optLong("id"),text);
             return true;
         });
         FrameLayout frame=new FrameLayout(app){
