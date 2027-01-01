@@ -2141,8 +2141,7 @@ final class PlayerPage extends LinearLayout {
         ClipboardManager cm = (ClipboardManager) app.getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm == null) return false;
         cm.setPrimaryClip(ClipData.newPlainText(label, text.toString()));
-        if (android.os.Build.VERSION.SDK_INT < 33)
-            Toast.makeText(app, label + "已复制", Toast.LENGTH_SHORT).show();
+        Toast.makeText(app, label + "已复制", Toast.LENGTH_SHORT).show();
         return true;
     }
 
