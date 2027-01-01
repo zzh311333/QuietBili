@@ -70,7 +70,7 @@ final class PlayerPage extends LinearLayout {
     final Covers coverLoader = new Covers();
 
     final LinearLayout engageBar;
-    final TextView likeBtn, commentBtn, shareBtn, favBtn, laterBtn;
+    final TextView likeBtn, coinBtn, commentBtn, shareBtn, favBtn, laterBtn;
     final ScrollView infoScroll;
     final LinearLayout infoBody;
     final TextView fullTitleView, authorView, viewsView, descView;
@@ -113,7 +113,9 @@ final class PlayerPage extends LinearLayout {
     long likeCount;
     long favCount;
     long replyCount;
-    long shareCount;
+    long shareCount, coinCount;
+    int coinLimit, givenCoins;
+    boolean likeChanged, favoriteChanged, coinChanged;
     List<BiliApi.QualityOption> qualities = new ArrayList<>();
     JSONObject lastDashPlayInfo;
     List<BiliApi.SubtitleTrack> subtitleTracks = new ArrayList<>();
@@ -183,7 +185,7 @@ final class PlayerPage extends LinearLayout {
                     int height = width * 9 / 16;
                     int screenH = getResources().getDisplayMetrics().heightPixels;
                     int maxH = splitLandscape
-                        ? Math.max(app.dp(180), screenH - app.dp(72))
+                        ? Math.max(1, (PlayerPage.this.getHeight()>0 ? PlayerPage.this.getHeight() : screenH) - app.dp(64))
                         : Math.max(app.dp(180), Math.round(screenH * 0.52f));
                     height = Math.min(height, maxH);
                     super.onMeasure(
@@ -512,20 +514,17 @@ final class PlayerPage extends LinearLayout {
 
         // --- Engagement Bar ---
         engageBar = new LinearLayout(a);
-        engageBar.setBackgroundColor(0xff1a1a1a);
+        engageBar.setBackgroundColor(0xff14161c);
         engageBar.setGravity(Gravity.CENTER_VERTICAL);
-        engageBar.setPadding(a.dp(6), a.dp(10), a.dp(6), a.dp(10));
-        likeBtn = makeEngageItem("👍 0", v -> toggleLike());
-        commentBtn = makeEngageItem("💬 0", v -> toggleComments());
-        shareBtn = makeEngageItem("↗ 分享", v -> copyLink());
-        favBtn = makeEngageItem("☆ 0", v -> openFavDialog());
-        laterBtn = makeEngageItem("稍后看", v -> app.changeLater(bvid, aid, false));
-        engageBar.addView(likeBtn, new LayoutParams(0, -2, 1));
-        engageBar.addView(commentBtn, new LayoutParams(0, -2, 1));
-        engageBar.addView(shareBtn, new LayoutParams(0, -2, 1));
-        engageBar.addView(favBtn, new LayoutParams(0, -2, 1));
-        engageBar.addView(laterBtn, new LayoutParams(0, -2, 1));
-        leftPane.addView(engageBar, -1, -2);
+        engageBar.setPadding(a.dp(4), 0, a.dp(4), 0);
+        likeBtn = makeEngageItem(R.drawable.action_like, "点赞", v -> toggleLike());
+        coinBtn = makeEngageItem(R.drawable.action_coin, "投币", v -> openCoins());
+        favBtn = makeEngageItem(R.drawable.action_star, "收藏", v -> openFavDialog());
+        shareBtn = makeEngageItem(R.drawable.action_share, "分享", v -> shareVideo());
+        shareBtn.setOnLongClickListener(v -> {copyLink(); return true;});
+        commentBtn = makeEngageItem(R.drawable.action_comment, "评论", v -> toggleComments());
+        laterBtn = makeEngageItem(R.drawable.action_later, "稍后看", v -> app.changeLater(bvid, aid, false));
+        leftPane.addView(engageBar, -1, a.dp(64));
         addView(leftPane, -1, -2);
 
         // --- Video Info Scroll ---
@@ -715,15 +714,35 @@ final class PlayerPage extends LinearLayout {
         return t;
     }
 
-    private TextView makeEngageItem(String text, OnClickListener click) {
+    private TextView makeEngageItem(int icon, String label, OnClickListener click) {
         TextView t = new TextView(app);
-        t.setText(text);
-        t.setTextColor(0xffcccccc);
-        t.setTextSize(13);
+        t.setText(label);
+        t.setTag(label);
+        t.setContentDescription(label);
+        t.setSingleLine();
+        t.setHorizontallyScrolling(false);
+        t.setIncludeFontPadding(false);
+        t.setTextSize(12);
+        t.setAutoSizeTextTypeUniformWithConfiguration(9, 12, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         t.setGravity(Gravity.CENTER);
-        t.setPadding(app.dp(4), aDp(4), aDp(4), aDp(4));
+        t.setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0);
+        t.setCompoundDrawablePadding(aDp(5));
+        t.setBackground(new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x38fb7299), null, pill(Color.WHITE, aDp(16))));
         t.setOnClickListener(click);
+        paintAction(t, 0, false);
+        engageBar.addView(t, new LayoutParams(0, -1, 1));
         return t;
+    }
+
+    private void paintAction(TextView t, long count, boolean active) {
+        String label = (String)t.getTag();
+        String value = count > 0 ? BiliApi.formatCount(count) : label;
+        t.setText(value);
+        t.setContentDescription(label + (count > 0 ? " " + value : ""));
+        t.setSelected(active);
+        t.setTextColor(active ? PINK : 0xffbcc3d1);
+        t.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(active ? PINK : 0xffe1e5ed));
     }
 
     private int aDp(int n) { return app.dp(n); }
@@ -798,10 +817,20 @@ final class PlayerPage extends LinearLayout {
                     boolean fav = app.api.hasFavoured(vAid);
                     app.runOnUiThread(() -> {
                         if (released || aid != vAid) return;
-                        isLiked = liked;
-                        isFavoured = fav;
+                        if (!likeChanged) isLiked = liked;
+                        if (!favoriteChanged) isFavoured = fav;
                         refreshEngageBar();
                     });
+                    if (!released && app.api.isLoggedIn()) {
+                        try {
+                            int given = app.api.coinsGiven(vAid);
+                            app.runOnUiThread(() -> {
+                                if (released || aid != vAid || coinChanged) return;
+                                givenCoins = given;
+                                refreshEngageBar();
+                            });
+                        } catch (Exception ignored) {} // Recheck on tap.
+                    }
                 }).start();
             } catch (Exception e) {
                 app.runOnUiThread(() -> {
@@ -836,6 +865,8 @@ final class PlayerPage extends LinearLayout {
         long views = stat != null ? stat.optLong("view", 0) : 0;
         likeCount = stat != null ? stat.optLong("like", 0) : 0;
         replyCount = stat != null ? stat.optLong("reply", 0) : 0;
+        coinCount = stat != null ? stat.optLong("coin", 0) : 0;
+        coinLimit = info.optInt("copyright") == 1 ? 2 : 1;
         shareCount = stat != null ? stat.optLong("share", 0) : 0;
         favCount = stat != null ? stat.optLong("favorite", 0) : 0;
 
@@ -984,12 +1015,12 @@ final class PlayerPage extends LinearLayout {
     }
 
     private void refreshEngageBar() {
-        likeBtn.setText("👍 " + BiliApi.formatCount(likeCount));
-        likeBtn.setTextColor(isLiked ? PINK : 0xffcccccc);
-        commentBtn.setText("💬 " + BiliApi.formatCount(replyCount));
-        shareBtn.setText(shareCount > 0 ? "↗ " + BiliApi.formatCount(shareCount) : "↗ 分享");
-        favBtn.setText((isFavoured ? "★ " : "☆ ") + BiliApi.formatCount(favCount));
-        favBtn.setTextColor(isFavoured ? PINK : 0xffcccccc);
+        paintAction(likeBtn, likeCount, isLiked);
+        paintAction(coinBtn, coinCount, givenCoins > 0);
+        paintAction(favBtn, favCount, isFavoured);
+        paintAction(shareBtn, shareCount, false);
+        shareBtn.setContentDescription("分享视频，长按复制链接");
+        paintAction(commentBtn, replyCount, commentsExpanded);
     }
 
     private ExoPlayer engine;
@@ -1769,12 +1800,14 @@ final class PlayerPage extends LinearLayout {
             Toast.makeText(app, "请先在收藏页登录 B 站账号", Toast.LENGTH_SHORT).show();
             return;
         }
+        likeBtn.setEnabled(false);
         final boolean target = !isLiked;
         new Thread(() -> {
             try {
                 app.api.likeVideo(aid, target);
                 app.runOnUiThread(() -> {
                     if (released) return;
+                    likeChanged = true;
                     isLiked = target;
                     likeCount = Math.max(0, likeCount + (target ? 1 : -1));
                     refreshEngageBar();
@@ -1782,8 +1815,94 @@ final class PlayerPage extends LinearLayout {
                 });
             } catch (Exception e) {
                 app.runOnUiThread(() -> Toast.makeText(app, "操作失败：" + e.getMessage(), Toast.LENGTH_SHORT).show());
+            } finally {
+                app.runOnUiThread(() -> likeBtn.setEnabled(true));
             }
         }).start();
+    }
+
+    private void openCoins() {
+        if (aid <= 0 || !coinBtn.isEnabled()) return;
+        if (!app.api.isLoggedIn()) {
+            Toast.makeText(app, "请先在收藏页登录 B 站账号", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final long video = aid;
+        coinBtn.setEnabled(false);
+        coinBtn.setText("查询中");
+        new Thread(() -> {
+            try {
+                int given = app.api.coinsGiven(video);
+                app.runOnUiThread(() -> {
+                    if (released || aid != video) return;
+                    coinChanged = true;
+                    givenCoins = given;
+                    coinBtn.setEnabled(true);
+                    refreshEngageBar();
+                    if (given >= coinLimit) {
+                        Toast.makeText(app, "已投 " + given + " 枚，已达上限", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    String[] choices = coinLimit - given > 1
+                        ? new String[]{"1 枚硬币", "2 枚硬币"} : new String[]{"1 枚硬币"};
+                    new AlertDialog.Builder(app)
+                        .setTitle("投币后无法撤回")
+                        .setSingleChoiceItems(choices, 0, null)
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("确认投币", (dialog, which) -> {
+                            int amount = ((AlertDialog)dialog).getListView().getCheckedItemPosition() + 1;
+                            if (!released && aid == video && amount > 0 && amount <= choices.length)
+                                submitCoins(video, amount);
+                        }).show();
+                });
+            } catch (Exception e) {
+                app.runOnUiThread(() -> {
+                    if (released) return;
+                    coinBtn.setEnabled(true);
+                    refreshEngageBar();
+                    Toast.makeText(app, "无法查询投币状态，本次未投币", Toast.LENGTH_SHORT).show();
+                });
+            }
+        }).start();
+    }
+
+    private void submitCoins(long video, int amount) {
+        if (!coinBtn.isEnabled()) return;
+        coinBtn.setEnabled(false);
+        coinBtn.setText("提交中");
+        new Thread(() -> {
+            int result;
+            try { result = app.api.giveCoins(video, amount); }
+            catch (Exception e) { result = Integer.MIN_VALUE; }
+            final int code = result;
+            app.runOnUiThread(() -> {
+                if (released || video != aid) return;
+                String message;
+                switch (code) {
+                    case 0:
+                        givenCoins += amount;
+                        coinCount += amount;
+                        message = "已投 " + amount + " 枚硬币";
+                        break;
+                    case -101: case -111: message = "请重新登录后投币"; break;
+                    case -104: message = "硬币余额不足"; break;
+                    case 34002: message = "不能给自己的视频投币"; break;
+                    case 34005: message = "已达投币上限"; break;
+                    case Integer.MIN_VALUE: message = "投币结果未确认，请先核对账号记录，避免重复投币"; break;
+                    default: message = "投币未成功，请稍后检查账号状态";
+                }
+                coinBtn.setEnabled(true);
+                refreshEngageBar();
+                Toast.makeText(app, message, Toast.LENGTH_LONG).show();
+            });
+        }).start();
+    }
+
+    private void shareVideo() {
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, currentTitle + "\nhttps://www.bilibili.com/video/" + bvid);
+        try { app.startActivity(Intent.createChooser(send, "分享视频")); }
+        catch (android.content.ActivityNotFoundException e) { copyLink(); }
     }
 
     private void copyLink() {
@@ -1833,6 +1952,7 @@ final class PlayerPage extends LinearLayout {
                 app.api.addToFavorite(aid, folderId);
                 app.runOnUiThread(() -> {
                     if (released) return;
+                    favoriteChanged = true;
                     if (!isFavoured) {
                         isFavoured = true;
                         favCount++;
@@ -1848,6 +1968,7 @@ final class PlayerPage extends LinearLayout {
 
     private void toggleComments() {
         commentsExpanded = !commentsExpanded;
+        paintAction(commentBtn, replyCount, commentsExpanded);
         commentHeader.setText("精选评论 (" + BiliApi.formatCount(replyCount) + ")  " + (commentsExpanded ? "▴" : "▾"));
         commentList.setVisibility(commentsExpanded ? VISIBLE : GONE);
         if (commentsExpanded && !commentsLoaded && aid > 0) {
@@ -1882,7 +2003,6 @@ final class PlayerPage extends LinearLayout {
                         name.setText((c.pinned ? "[置顶] " : "") + c.uname + "   👍 " + BiliApi.formatCount(c.likes));
                         name.setTextColor(c.pinned ? PINK : 0xffaaaaaa);
                         name.setTextSize(13);
-                name.setMinLines(2);
                         item.addView(name);
 
                         TextView body = new TextView(app);

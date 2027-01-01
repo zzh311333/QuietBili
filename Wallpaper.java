@@ -60,16 +60,19 @@ final class Wallpaper {
         worker.execute(()->{
             AtomicFile target=file(slot);
             FileOutputStream out=null;
+            Bitmap bmp=null;
             try{
-                Bitmap bmp=read(uri);
+                bmp=read(uri);
                 out=target.startWrite();
                 if(!bmp.compress(Bitmap.CompressFormat.JPEG,92,out))throw new IOException();
                 target.finishWrite(out);
-                bmp.recycle();
+                out=null;
                 changed(slot==DAY?"日间壁纸已保存":"夜间壁纸已保存");
             }catch(Exception|OutOfMemoryError e){
                 if(out!=null)target.failWrite(out);
                 app.runOnUiThread(()->toast("无法保存这张图片，请换一张试试"));
+            }finally{
+                if(bmp!=null)bmp.recycle();
             }
         });
     }
@@ -99,7 +102,13 @@ final class Wallpaper {
             case 8:m.setRotate(270);break;
             default:return src;
         }
-        return Bitmap.createBitmap(src,0,0,src.getWidth(),src.getHeight(),m,true);
+        Bitmap rotated=null;
+        try{
+            rotated=Bitmap.createBitmap(src,0,0,src.getWidth(),src.getHeight(),m,true);
+            return rotated;
+        }finally{
+            if(rotated!=src)src.recycle();
+        }
     }
     private void changed(String msg){
         app.runOnUiThread(()->{

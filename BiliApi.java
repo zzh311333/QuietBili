@@ -281,6 +281,7 @@ final class BiliApi {
                 c.setDoOutput(true);
                 c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
                 byte[] bytes = formBody.getBytes(StandardCharsets.UTF_8);
+                if (fullUrl.equals(API + "/x/web-interface/coin/add")) c.setFixedLengthStreamingMode(bytes.length);
                 try (OutputStream out = c.getOutputStream()) {
                     out.write(bytes);
                 }
@@ -613,6 +614,22 @@ final class BiliApi {
         if (code != 0 && !(like && code == 65006) && !(!like && code == 65004)) {
             throw new IOException(r.optString("message", "操作失败"));
         }
+    }
+
+    int coinsGiven(long aid) throws IOException, JSONException {
+        JSONObject result = requestJson("GET", API + "/x/web-interface/archive/coins?aid=" + aid, null);
+        if (result.getInt("code") != 0) throw new IOException("无法确认投币状态");
+        int given = result.getJSONObject("data").getInt("multiply");
+        if (given < 0) throw new IOException("投币状态异常");
+        return given;
+    }
+
+    int giveCoins(long aid, int amount) throws IOException, JSONException {
+        String csrf = getCookieValue("bili_jct");
+        if (!isLoggedIn() || csrf == null || csrf.isEmpty()) return -101;
+        if (aid <= 0 || amount < 1 || amount > 2) throw new IllegalArgumentException();
+        String body = "aid=" + aid + "&multiply=" + amount + "&select_like=0&csrf=" + encodeComponent(csrf);
+        return requestJson("POST", API + "/x/web-interface/coin/add", body).getInt("code");
     }
 
     boolean hasFavoured(long aid) {

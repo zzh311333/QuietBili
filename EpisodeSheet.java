@@ -20,38 +20,55 @@ final class EpisodeSheet extends Dialog {
         public Object getItem(int i){return matches.get(i);}
         public long getItemId(int i){return matches.get(i).cid;}
         public View getView(int i,View old,ViewGroup parent){
-            PlayerPage.EpisodeItem item=matches.get(i);
-            boolean active=player.currentCid==item.cid;
-            int saved=active?player.getCurrentPosMs():player.prefs.getInt("position."+player.bvid+"."+item.cid,0);
-            LinearLayout row=new LinearLayout(a);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(8),dp(10),dp(12),dp(10));
-            row.setBackground(round(active?0xff203d58:0xff152338,14));
-            TextView number=text(String.format(Locale.ROOT,"%02d",item.index+1),14,active?BLUE:GRAY);
+            Row row=old==null?new Row():(Row)old.getTag();
+            row.bind(matches.get(i));
+            return row.root;
+        }
+    };
+
+    private final class Row {
+        final LinearLayout root=new LinearLayout(a);
+        final GradientDrawable background=round(0xff152338,14);
+        final TextView number=text("",14,GRAY), label=text("",15,WHITE), detail=text("",12,GRAY);
+        final ProgressBar bar=progress(a,0,1);
+
+        Row(){
+            root.setTag(this);
+            root.setGravity(Gravity.CENTER_VERTICAL);
+            root.setPadding(dp(8),dp(10),dp(12),dp(10));
+            root.setBackground(background);
             number.setTypeface(Typeface.DEFAULT_BOLD);
             number.setGravity(Gravity.CENTER);
-            row.addView(number,dp(44),-2);
+            root.addView(number,dp(44),-2);
             LinearLayout copy=new LinearLayout(a);
             copy.setOrientation(LinearLayout.VERTICAL);
-            TextView label=text(item.part,15,active?BLUE:WHITE);
             label.setMaxLines(2);
             label.setEllipsize(TextUtils.TruncateAt.END);
             copy.addView(label,-1,-2);
-            boolean done=player.prefs.getBoolean("done."+player.bvid+"."+item.cid,false);
-            if(done && !active)saved=item.durationSec*1000;
-            String meta=active?"当前选集":done?"已看完":saved>0?"已看 "+Covers.duration(saved/1000):"未观看";
-            if(item.durationSec>0)meta+="   ·   "+Covers.duration(item.durationSec);
-            TextView detail=text(meta,12,active?BLUE:GRAY);
             detail.setPadding(0,dp(5),0,0);
             copy.addView(detail);
-            if(saved>0 && item.durationSec>0){
-                ProgressBar bar=progress(a,saved,item.durationSec);
-                copy.addView(bar,-1,dp(8));
-            }
-            row.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
-            return row;
+            copy.addView(bar,-1,dp(8));
+            root.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
         }
-    };
+
+        void bind(PlayerPage.EpisodeItem item){
+            boolean active=player.currentCid==item.cid;
+            int saved=active?player.getCurrentPosMs():player.prefs.getInt("position."+player.bvid+"."+item.cid,0);
+            boolean done=player.prefs.getBoolean("done."+player.bvid+"."+item.cid,false);
+            background.setColor(active?0xff203d58:0xff152338);
+            number.setText(String.format(Locale.ROOT,"%02d",item.index+1));
+            number.setTextColor(active?BLUE:GRAY);
+            label.setText(item.part);
+            label.setTextColor(active?BLUE:WHITE);
+            String meta=active?"当前选集":done?"已看完":saved>0?"已看 "+Covers.duration(saved/1000):"未观看";
+            if(item.durationSec>0)meta+="   ·   "+Covers.duration(item.durationSec);
+            detail.setText(meta);
+            detail.setTextColor(active?BLUE:GRAY);
+            int progress=done&&!active?1000:Math.min(1000,saved/Math.max(1,item.durationSec));
+            bar.setProgress(progress,false);
+            bar.setVisibility(item.durationSec>0 && (saved>0 || done&&!active)?View.VISIBLE:View.GONE);
+        }
+    }
     static ProgressBar progress(Main a,int ms,int length){
         ProgressBar bar=new ProgressBar(a,null,android.R.attr.progressBarStyleHorizontal);
         bar.setMax(1000);
