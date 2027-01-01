@@ -357,20 +357,27 @@ final class Library extends LinearLayout {
         int token=++generation;
         covers.clear();
         long fid=folder;
+        boolean globalSearch=fid==LibraryData.ALL;
         int pn=page;
         String term=keyword, order=sort;
         long anchor=allAnchor;
         if(input.hasFocus()){app.hideKeyboardFrom(input);input.clearFocus();}
-        filter.setVisibility(fid>0||fid==LibraryData.ALL?VISIBLE:GONE);
+        filter.setVisibility(fid>0||globalSearch?VISIBLE:GONE);
+        input.setHint(globalSearch?"搜索全部收藏夹":"搜索当前收藏夹");
         input.setText(term);
         input.setSelection(term.length());
         back.setText(fid==0?"‹ 首页":"‹ 收藏夹");
         title.setText(fid==0?"我的收藏夹":name);
         list.removeAllViews();
         scroll.scrollTo(0,0);
+        if(globalSearch&&term.isEmpty()){
+            restoreY=0;
+            row("输入关键词，搜索全部收藏夹",null);
+            return;
+        }
         String cookies=CookieManager.getInstance().getCookie(API+"/x/web-interface/nav");
         if(cookies==null || !cookies.contains("SESSDATA=")){login();return;}
-        row("正在读取收藏…",null);
+        row(globalSearch?"正在搜索收藏…":"正在读取收藏…",null);
         new Thread(()->{
             try{
                 JSONObject user=get("/x/web-interface/nav",cookies);
@@ -380,7 +387,7 @@ final class Library extends LinearLayout {
                     app.runOnUiThread(()->{if(token==generation){keyword="";folder=0;page=1;restoreY=0;load();}});
                     return;
                 }
-                JSONObject raw=get(LibraryData.path(fid==LibraryData.ALL?anchor:fid,mid,pn,term,order,fid==LibraryData.ALL),cookies);
+                JSONObject raw=get(LibraryData.path(globalSearch?anchor:fid,mid,pn,term,order,globalSearch),cookies);
                 java.util.List<JSONObject> queue=fid==LibraryData.LATER?LibraryData.queue(raw):java.util.Collections.emptyList();
                 JSONObject data=fid==LibraryData.LATER?LibraryData.later(raw,pn):raw;
                 app.runOnUiThread(()->{
@@ -399,7 +406,10 @@ final class Library extends LinearLayout {
                     if(token!=generation)return;
                     list.removeAllViews();
                     if(e instanceof SignedOut)login();
-                    else{
+                    else if(globalSearch){
+                        row("搜索失败，请检查网络或稍后重试",null);
+                        row("重试搜索",v->load());
+                    }else{
                         row("暂时无法读取收藏，请检查网络或稍后重试",null);
                         row("重新加载",v->load());
                         row("重新登录",v->app.openPage("登录后点右侧","https://passport.bilibili.com/login",true));
@@ -575,6 +585,7 @@ final class Library extends LinearLayout {
         }
         if(grid.getChildCount()>0)list.addView(grid,-1,-2);
         else if(folder==LibraryData.LATER)row("暂无可播放视频，长按搜索结果即可添加",null);
+        else if(folder==LibraryData.ALL)row("全部收藏夹中没有匹配的视频",null);
         else if(folder!=0)row(keyword.isEmpty()?"本页没有可播放的收藏视频":"当前收藏夹内没有匹配的视频",null);
         if(page>1)row("‹  上一页",v->{page--;load();});
         if(folder!=0 && data.optBoolean("has_more"))row("下一页  ›",v->{page++;load();});
