@@ -161,7 +161,11 @@ final class PlayerPage extends LinearLayout {
     final long requestedCid;
     JSONObject videoInfo;
     BiliApi.StreamBundle activeStream;
-    boolean enteringPip, inPip, caching;
+    private boolean enteringPip;
+    boolean inPip, caching;
+    private int pipAspect=1778;
+    private final FrameLayout playerChrome;
+    private final ProgressBar pipProgress;
     final ImageView poster;
     final SeekPreview preview;
     int swipeAxis, startVolume, lastVolume;
@@ -189,7 +193,7 @@ final class PlayerPage extends LinearLayout {
         videoBox = new FrameLayout(a) {
             @Override
             protected void onMeasure(int w, int h) {
-                if (fullscreen) {
+                if (fullscreen || pipLayout()) {
                     super.onMeasure(w, h);
                 } else {
                     int width = MeasureSpec.getSize(w);
@@ -247,7 +251,15 @@ final class PlayerPage extends LinearLayout {
 
         danmakuView = new DanmakuView(a);
         videoBox.addView(poster,new FrameLayout.LayoutParams(-1,-1));
-        videoBox.addView(danmakuView, new FrameLayout.LayoutParams(-1, -1));
+
+        // Hide all normal controls as a group so playback callbacks cannot expose them in PiP.
+        playerChrome=new FrameLayout(a);
+        videoBox.addView(playerChrome,new FrameLayout.LayoutParams(-1,-1));
+        pipProgress=createPipProgress();
+        FrameLayout.LayoutParams pipTrack=new FrameLayout.LayoutParams(-1,a.dp(3),Gravity.BOTTOM);
+        pipTrack.setMargins(a.dp(9),0,a.dp(9),a.dp(6));
+        videoBox.addView(pipProgress,pipTrack);
+        playerChrome.addView(danmakuView, new FrameLayout.LayoutParams(-1, -1));
 
         subtitleView = new TextView(a);
         subtitleView.setTextColor(0xffffffff);
@@ -261,12 +273,12 @@ final class PlayerPage extends LinearLayout {
         subLp.leftMargin = a.dp(16);
         subLp.rightMargin = a.dp(16);
         subLp.bottomMargin = a.dp(74);
-        videoBox.addView(subtitleView, subLp);
+        playerChrome.addView(subtitleView, subLp);
 
         // --- Audio-only (听视频) Overlay ---
         listening=new Listening(this);
         spinner = new ProgressBar(a);
-        videoBox.addView(spinner, new FrameLayout.LayoutParams(a.dp(26), a.dp(26), Gravity.CENTER));
+        playerChrome.addView(spinner, new FrameLayout.LayoutParams(a.dp(26), a.dp(26), Gravity.CENTER));
         spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(accent));
         preview=new SeekPreview(this);
 
@@ -283,7 +295,7 @@ final class PlayerPage extends LinearLayout {
             if(currentCid<=0)loadVideoInfo();
             else loadStream(currentCid,currentQn,getCurrentPosMs(),false);
         });
-        videoBox.addView(errorOverlay, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        playerChrome.addView(errorOverlay, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
 
         // --- Controls Overlay (transparent center, only top & bottom gradient bars) ---
         controlsOverlay = new FrameLayout(a);
@@ -447,7 +459,7 @@ final class PlayerPage extends LinearLayout {
         bottomBar.addView(row2, -1, -2);
         controlsOverlay.addView(bottomBar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
 
-        videoBox.addView(controlsOverlay, new FrameLayout.LayoutParams(-1, -1));
+        playerChrome.addView(controlsOverlay, new FrameLayout.LayoutParams(-1, -1));
 
         gestureBadge = new TextView(a);
         gestureBadge.setTextColor(0xffffffff);
@@ -457,7 +469,7 @@ final class PlayerPage extends LinearLayout {
         gestureBadge.setVisibility(GONE);
         FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         badgeLp.topMargin = a.dp(46);
-        videoBox.addView(gestureBadge, badgeLp);
+        playerChrome.addView(gestureBadge, badgeLp);
 
         final int touchSlop = ViewConfiguration.get(a).getScaledTouchSlop();
         GestureDetector gestureDetector = new GestureDetector(a, new GestureDetector.SimpleOnGestureListener() {
@@ -493,6 +505,7 @@ final class PlayerPage extends LinearLayout {
         });
         float verticalThreshold=Math.max(a.dp(12),touchSlop*2f);
         videoBox.setOnTouchListener((v, event) -> {
+            if(pipLayout())return false;
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
                 swipeAxis=0;
@@ -699,10 +712,10 @@ final class PlayerPage extends LinearLayout {
     void updateResponsiveLayout() {
         int w = getWidth() > 0 ? getWidth() : getResources().getDisplayMetrics().widthPixels;
         int h = getHeight() > 0 ? getHeight() : getResources().getDisplayMetrics().heightPixels;
-        boolean wantSplit = !fullscreen && w > h && w >= app.dp(560);
+        boolean wantSplit = !fullscreen && !pipLayout() && w > h && w >= app.dp(560);
         splitLandscape = wantSplit;
 
-        if (fullscreen || inPip) {
+        if (fullscreen || pipLayout()) {
             setOrientation(VERTICAL);
             engageBar.setVisibility(GONE);
             infoScroll.setVisibility(GONE);
@@ -770,46 +783,109 @@ final class PlayerPage extends LinearLayout {
             }).show();
     }
 
+    private ProgressBar createPipProgress(){
+        ProgressBar bar=new ProgressBar(app,null,android.R.attr.progressBarStyleHorizontal);
+        android.graphics.drawable.ClipDrawable played=new android.graphics.drawable.ClipDrawable(
+            pill(accent,aDp(2)),Gravity.LEFT,android.graphics.drawable.ClipDrawable.HORIZONTAL);
+        android.graphics.drawable.LayerDrawable layers=new android.graphics.drawable.LayerDrawable(
+            new android.graphics.drawable.Drawable[]{pill(0xa0354254,aDp(2)),played});
+        layers.setId(0,android.R.id.background);
+        layers.setId(1,android.R.id.progress);
+        bar.setProgressDrawable(layers);
+        bar.setMax(10000);
+        bar.setPadding(0,0,0,0);
+        bar.setVisibility(GONE);
+        return bar;
+    }
+
+    private void updatePipProgress(){
+        if(pipLayout())pipProgress.setProgress(PlaybackPolicy.progressLevel(getCurrentPosMs(),durationMs));
+    }
+
+    boolean pipLayout(){
+        return enteringPip||inPip;
+    }
+
     private void openPictureInPicture(){
-        if(audioOnlyMode || !prepared || !app.getPackageManager().hasSystemFeature(
+        if(audioOnlyMode || !prepared || pipLayout() || !app.getPackageManager().hasSystemFeature(
             android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)){
             Toast.makeText(app,"当前无法进入画中画",Toast.LENGTH_SHORT).show();
             return;
         }
-        int width=videoWidth>0?videoWidth:16;
-        int height=videoHeight>0?videoHeight:9;
-        float aspect=Math.max(1f/2.39f,Math.min(2.39f,width/(float)height));
+        pipAspect=PlaybackPolicy.pipAspectNumerator(videoWidth,videoHeight);
         android.graphics.Rect bounds=new android.graphics.Rect();
-        videoBox.getGlobalVisibleRect(bounds);
-        android.app.PictureInPictureParams config=pictureParams()
-            .setAspectRatio(new android.util.Rational(Math.round(aspect*1000),1000))
-            .setSourceRectHint(bounds).build();
+        if(!textureView.getGlobalVisibleRect(bounds))videoBox.getGlobalVisibleRect(bounds);
+        android.app.PictureInPictureParams.Builder params=pictureParams();
+        if(!bounds.isEmpty())params.setSourceRectHint(bounds);
+        beginPictureTransition();
+        boolean accepted=false;
         try{
-            enteringPip=true;
-            enteringPip=app.enterPictureInPictureMode(config);
-        }catch(IllegalStateException | IllegalArgumentException e){enteringPip=false;}
-        if(!enteringPip)Toast.makeText(app,"无法开启画中画，请检查系统应用设置",Toast.LENGTH_SHORT).show();
+            accepted=app.enterPictureInPictureMode(params.build());
+        }catch(IllegalStateException | IllegalArgumentException | SecurityException ignored){}
+        if(!accepted){
+            pictureMode(false);
+            Toast.makeText(app,"无法开启画中画，请检查系统应用设置",Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private android.app.RemoteAction pictureAction(String action,int request,int icon,String label){
+        Intent command=new Intent(action).setPackage(app.getPackageName());
+        android.app.PendingIntent pending=android.app.PendingIntent.getBroadcast(app,request,command,
+            android.app.PendingIntent.FLAG_IMMUTABLE|android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+        return new android.app.RemoteAction(android.graphics.drawable.Icon.createWithResource(app,icon),
+            label,label,pending);
     }
 
     private android.app.PictureInPictureParams.Builder pictureParams(){
-        Intent command=new Intent(Main.PIP_TOGGLE).setPackage(app.getPackageName());
-        android.app.PendingIntent pending=android.app.PendingIntent.getBroadcast(app,47,command,
-            android.app.PendingIntent.FLAG_IMMUTABLE|android.app.PendingIntent.FLAG_UPDATE_CURRENT);
-        String text=userWantsPlay?"暂停":"播放";
-        android.graphics.drawable.Icon icon=android.graphics.drawable.Icon.createWithResource(app,
-            userWantsPlay?R.drawable.control_pause:R.drawable.control_play);
-        android.app.RemoteAction toggle=new android.app.RemoteAction(icon,text,text,pending);
-        return new android.app.PictureInPictureParams.Builder().setActions(Collections.singletonList(toggle));
+        List<android.app.RemoteAction> actions=new ArrayList<>();
+        actions.add(pictureAction(Main.PIP_TOGGLE,47,
+            userWantsPlay?R.drawable.control_pause:R.drawable.control_play,userWantsPlay?"暂停":"播放"));
+        if(canSkipEpisode(1))actions.add(pictureAction(Main.PIP_NEXT,48,R.drawable.control_next,"下一集"));
+        return new android.app.PictureInPictureParams.Builder()
+            .setAspectRatio(new android.util.Rational(pipAspect,1000)).setActions(actions);
+    }
+
+    private void updatePipActions(){
+        if(!released&&inPip&&app.isInPictureInPictureMode())app.setPictureInPictureParams(pictureParams().build());
+    }
+
+    void beginPictureTransition(){
+        if(pipLayout())return;
+        enteringPip=true;
+        preview.hide();
+        userSeeking=false;
+        horizontalSeeking=false;
+        swipeAxis=0;
+        if(longPressing){
+            longPressing=false;
+            applySpeed(speedBeforeLongPress,true);
+        }
+        gestureBadge.setVisibility(GONE);
+        showPictureLayout();
     }
 
     void pictureMode(boolean active){
+        boolean changed=pipLayout()!=active;
         inPip=active;
         enteringPip=false;
-        controlsOverlay.setVisibility(active?GONE:VISIBLE);
-        danmakuView.setVisibility(active?GONE:VISIBLE);
-        videoBox.setClickable(!active);
-        setControlsVisible(!active);
+        if(changed)showPictureLayout();
+        if(active){
+            updatePipActions();
+            updatePipProgress();
+        }
+    }
+
+    private void showPictureLayout(){
+        boolean compact=pipLayout();
+        playerChrome.setVisibility(compact?GONE:VISIBLE);
+        pipProgress.setVisibility(compact?VISIBLE:GONE);
+        setBackgroundColor(compact?Color.BLACK:0xff0d0d0d);
+        setControlsVisible(!compact);
+        if(!compact&&userWantsPlay)scheduleHideControls();
+        videoBox.setKeepScreenOn(userWantsPlay&&!audioOnlyMode&&!compact);
+        updatePipProgress();
         updateResponsiveLayout();
+        app.root.requestApplyInsets();
     }
 
     private void startVerticalGesture(MotionEvent event,GestureDetector gestureDetector){
@@ -947,11 +1023,11 @@ final class PlayerPage extends LinearLayout {
     }
 
     private void setControlsVisible(boolean visible) {
-        controlsVisible = visible;
-        controlsOverlay.setVisibility(visible && !audioOnlyMode ? VISIBLE : GONE);
-        if (!visible) ui.removeCallbacks(hideControlsTask);
+        controlsVisible = visible && !audioOnlyMode && !pipLayout();
+        controlsOverlay.setVisibility(controlsVisible ? VISIBLE : GONE);
+        if (!controlsVisible) ui.removeCallbacks(hideControlsTask);
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) subtitleView.getLayoutParams();
-        int targetMargin = app.dp(visible ? 74 : 12);
+        int targetMargin = app.dp(controlsVisible ? 74 : 12);
         if (lp.bottomMargin != targetMargin) {
             lp.bottomMargin = targetMargin;
             subtitleView.setLayoutParams(lp);
@@ -1178,6 +1254,7 @@ final class PlayerPage extends LinearLayout {
         nextPlaybackBtn.setVisibility(total>1?VISIBLE:GONE);
         nextPlaybackBtn.setEnabled(next);
         nextPlaybackBtn.setAlpha(next?1f:.42f);
+        updatePipActions();
         for (int i = 0; i < episodeRow.getChildCount(); i++) {
             LinearLayout card = (LinearLayout) episodeRow.getChildAt(i);
             boolean active = i == currentEpisodeIndex;
@@ -1252,6 +1329,7 @@ final class PlayerPage extends LinearLayout {
         int length=episodes.isEmpty()?0:episodes.get(currentEpisodeIndex).durationSec*1000;
         int pos=PlaybackPolicy.resume(progress.getInt(positionKey(),0),length);
         durationMs=0;
+        updatePipProgress();
         seekBar.setProgress(0);
         seekBar.setSecondaryProgress(0);
         lastDashPlayInfo=null;
@@ -1478,9 +1556,9 @@ final class PlayerPage extends LinearLayout {
 
     private void updatePlayStateUi(boolean playing){
         paintPlayerControl(playPauseBtn,playing?R.drawable.control_pause:R.drawable.control_play,playing?"暂停":"播放");
-        if(inPip)app.setPictureInPictureParams(pictureParams().build());
+        updatePipActions();
         if(audioOnlyMode)listening.sync();
-        videoBox.setKeepScreenOn(playing && !audioOnlyMode);
+        videoBox.setKeepScreenOn(playing && !audioOnlyMode && !pipLayout());
         if(audioOnlyMode)AudioService.startOrUpdate(app,currentTitle,currentAuthor,playing,getCurrentPosMs(),
             durationMs,playbackSpeed,currentEpisodeIndex>0,currentEpisodeIndex+1<episodes.size());
     }
@@ -1538,7 +1616,9 @@ final class PlayerPage extends LinearLayout {
         if(engine==null || !prepared || userSeeking)return;
         int pos=getCurrentPosMs();
         pendingMs=pos;
-        if(durationMs>0){
+        if(pipLayout()){
+            updatePipProgress();
+        }else if(durationMs>0){
             seekBar.setProgress(pos);
             seekBar.setSecondaryProgress((int)engine.getBufferedPosition());
             timeLabel.setText(BiliApi.formatMs(pos)+" / "+BiliApi.formatMs(durationMs));
@@ -1550,7 +1630,7 @@ final class PlayerPage extends LinearLayout {
             if(now-playingSince>30000)recovery=0;
             if(now-lastSave>=5000)savePosition();
         }
-        if(!audioOnlyMode){
+        if(!audioOnlyMode&&!pipLayout()){
             danmakuView.syncPlayback(pos,isPlaying(),playbackSpeed);
             updateSubtitleAt(pos);
         }

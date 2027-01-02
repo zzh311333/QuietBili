@@ -9,6 +9,15 @@ final class PlaybackPolicy {
         return Math.copySign(movement/Math.max(1f,height)*.45f,-distance);
     }
 
+    static int pipAspectNumerator(int width,int height){
+        if(width<=0||height<=0)return 1778;
+        return Math.max(419,Math.min(2390,Math.round(1000f*width/height)));
+    }
+
+    static int progressLevel(int position,int duration){
+        return duration<=0?0:(int)Math.max(0,Math.min(10000,10000L*position/duration));
+    }
+
     static int resume(int position, int duration) {
         return position < 0 || (duration > 0 && position >= duration) ? 0 : position;
     }

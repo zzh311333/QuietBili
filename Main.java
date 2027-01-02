@@ -23,10 +23,14 @@ public class Main extends Activity {
     OfflineVideo offline;
     boolean pipClosing;
     static final String PIP_TOGGLE="local.quiet.bili.PIP_TOGGLE";
+    static final String PIP_NEXT="local.quiet.bili.PIP_NEXT";
     private final android.content.BroadcastReceiver pipCommands=new android.content.BroadcastReceiver(){
         @Override public void onReceive(android.content.Context context,Intent intent){
-            if(PIP_TOGGLE.equals(intent.getAction())&&isInPictureInPictureMode()&&playerPage!=null)
-                playerPage.togglePlayPause();
+            PlayerPage player=playerPage;
+            if(player==null||!isInPictureInPictureMode())return;
+            if(PIP_TOGGLE.equals(intent.getAction()))player.togglePlayPause();
+            if(PIP_NEXT.equals(intent.getAction())&&player.canSkipEpisode(1))
+                player.switchEpisodeByIndex(player.currentEpisodeIndex+1);
         }
     };
     java.util.List<org.json.JSONObject> watchQueue=java.util.Collections.emptyList();
@@ -252,7 +256,12 @@ public class Main extends Activity {
     @Override
     public void onConfigurationChanged(android.content.res.Configuration config) {
         super.onConfigurationChanged(config);
-        if (playerPage != null) playerPage.post(() -> { if (playerPage != null) playerPage.updateResponsiveLayout(); });
+        PlayerPage active=playerPage;
+        if(active!=null)active.post(()->{
+            if(playerPage!=active)return;
+            if(isInPictureInPictureMode()&&!active.inPip)active.pictureMode(true);
+            else active.updateResponsiveLayout();
+        });
         boolean dark = (config.uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
             == android.content.res.Configuration.UI_MODE_NIGHT_YES;
         if (night == dark) return;
@@ -293,6 +302,7 @@ public class Main extends Activity {
     public void onCreate(Bundle b) {
         super.onCreate(b);
         android.content.IntentFilter pipFilter=new android.content.IntentFilter(PIP_TOGGLE);
+        pipFilter.addAction(PIP_NEXT);
         if(android.os.Build.VERSION.SDK_INT>=33)registerReceiver(pipCommands,pipFilter,RECEIVER_NOT_EXPORTED);
         else registerReceiver(pipCommands,pipFilter,PIP_TOGGLE,null);
         records = new LocalRecords(this);
@@ -391,7 +401,7 @@ public class Main extends Activity {
             }
         });
         root.setOnApplyWindowInsetsListener((v, i) -> {
-            if (playerPage != null && (playerPage.fullscreen || playerPage.inPip)) {
+            if (playerPage != null && (playerPage.fullscreen || playerPage.pipLayout())) {
                 v.setPadding(0, 0, 0, 0);
             } else {
                 v.setPadding(i.getSystemWindowInsetLeft(), i.getSystemWindowInsetTop(),
@@ -655,6 +665,14 @@ public class Main extends Activity {
     }
 
     @Override
+    public void onPictureInPictureUiStateChanged(android.app.PictureInPictureUiState state){
+        super.onPictureInPictureUiStateChanged(state);
+        if(android.os.Build.VERSION.SDK_INT>=35&&playerPage!=null&&state.isTransitioningToPip()){
+            playerPage.beginPictureTransition();
+        }
+    }
+
+    @Override
     public void onPictureInPictureModeChanged(boolean inPip,android.content.res.Configuration config){
         super.onPictureInPictureModeChanged(inPip,config);
         if(playerPage!=null)playerPage.pictureMode(inPip);
@@ -671,7 +689,7 @@ public class Main extends Activity {
 
     @Override
     protected void onPause() {
-        if (playerPage != null && !isInPictureInPictureMode() && !playerPage.enteringPip) playerPage.onHostPause();
+        if(playerPage!=null&&!isInPictureInPictureMode()&&!playerPage.pipLayout())playerPage.onHostPause();
         if (web != null) web.onPause();
         super.onPause();
     }
@@ -680,7 +698,8 @@ public class Main extends Activity {
     protected void onResume() {
         super.onResume();
         pipClosing=false;
-        if(playerPage!=null)playerPage.enteringPip=false;
+        if(playerPage!=null&&!isInPictureInPictureMode()&&playerPage.pipLayout())
+            playerPage.pictureMode(false);
         if (web != null) web.onResume();
     }
 
