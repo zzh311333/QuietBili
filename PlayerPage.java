@@ -54,7 +54,7 @@ final class PlayerPage extends LinearLayout {
     final LinearLayout topBar;
     final TextView topTitle;
     final TextView listenTopBtn;
-    final TextView playPauseBtn;
+    final TextView playPauseBtn, nextPlaybackBtn;
     final TextView timeLabel;
     final SeekBar seekBar;
     final TextView danmakuToggleBtn;
@@ -164,7 +164,7 @@ final class PlayerPage extends LinearLayout {
     boolean enteringPip, inPip, caching;
     final ImageView poster;
     final SeekPreview preview;
-    int swipeAxis, startVolume;
+    int swipeAxis, startVolume, lastVolume;
     float startBrightness, initialBrightness;
     final android.content.SharedPreferences progress;
 
@@ -344,7 +344,24 @@ final class PlayerPage extends LinearLayout {
         playPauseBtn.setTextSize(16);
         playPauseBtn.setGravity(Gravity.CENTER);
         playPauseBtn.setOnClickListener(v -> togglePlayPause());
-        row1.addView(playPauseBtn, a.dp(34), a.dp(30));
+        row1.addView(playPauseBtn, a.dp(36), a.dp(40));
+
+        nextPlaybackBtn=new TextView(a);
+        nextPlaybackBtn.setGravity(Gravity.CENTER);
+        nextPlaybackBtn.setText("下一集");
+        nextPlaybackBtn.setTextSize(11);
+        nextPlaybackBtn.setTextColor(0xffedf5ff);
+        nextPlaybackBtn.setSingleLine();
+        nextPlaybackBtn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.control_next,0,0,0);
+        nextPlaybackBtn.setCompoundDrawablePadding(a.dp(3));
+        nextPlaybackBtn.setPadding(a.dp(7),0,a.dp(7),0);
+        nextPlaybackBtn.setContentDescription("下一集");
+        nextPlaybackBtn.setBackground(JingliDialog.ripple(a,0x24ffffff,10));
+        nextPlaybackBtn.setOnClickListener(v->switchEpisodeByIndex(currentEpisodeIndex+1));
+        nextPlaybackBtn.setVisibility(GONE);
+        LayoutParams nextPosition=new LayoutParams(-2,a.dp(40));
+        nextPosition.rightMargin=a.dp(7);
+        row1.addView(nextPlaybackBtn,nextPosition);
 
         timeLabel = new TextView(a);
         timeLabel.setText("00:00 / 00:00");
@@ -474,6 +491,7 @@ final class PlayerPage extends LinearLayout {
                 gestureBadge.setVisibility(VISIBLE);
             }
         });
+        float verticalThreshold=Math.max(a.dp(12),touchSlop*2f);
         videoBox.setOnTouchListener((v, event) -> {
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
@@ -484,11 +502,11 @@ final class PlayerPage extends LinearLayout {
             } else if (action == MotionEvent.ACTION_MOVE && !longPressing && prepared && durationMs > 0) {
                 float dx = event.getX() - swipeStartX;
                 float dy = event.getY() - swipeStartY;
-                if(swipeAxis==0 && !horizontalSeeking && Math.abs(dy)>touchSlop*1.5f && Math.abs(dy)>Math.abs(dx)*1.3f){
+                if(swipeAxis==0 && !horizontalSeeking && Math.abs(dy)>verticalThreshold && Math.abs(dy)>Math.abs(dx)*1.3f){
                     startVerticalGesture(event,gestureDetector);
                 }
                 if(swipeAxis!=0){
-                    adjustVertical(dy);
+                    adjustVertical(dy,verticalThreshold);
                     return true;
                 }
                 if (!horizontalSeeking && Math.abs(dx) > touchSlop * 1.5f && Math.abs(dx) > Math.abs(dy) * 1.3f) {
@@ -797,7 +815,7 @@ final class PlayerPage extends LinearLayout {
     private void startVerticalGesture(MotionEvent event,GestureDetector gestureDetector){
         swipeAxis=swipeStartX<videoBox.getWidth()/2f?1:2;
         android.media.AudioManager audio=(android.media.AudioManager)app.getSystemService(Context.AUDIO_SERVICE);
-        startVolume=audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
+        startVolume=lastVolume=audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
         startBrightness=app.getWindow().getAttributes().screenBrightness;
         if(startBrightness<0)startBrightness=android.provider.Settings.System.getInt(
             app.getContentResolver(),android.provider.Settings.System.SCREEN_BRIGHTNESS,128)/255f;
@@ -807,20 +825,26 @@ final class PlayerPage extends LinearLayout {
         cancel.recycle();
     }
 
-    private void adjustVertical(float distance){
-        float delta=-distance/Math.max(1f,videoBox.getHeight());
+    private void adjustVertical(float distance,float threshold){
+        float delta=PlaybackPolicy.verticalAdjustment(distance,videoBox.getHeight(),threshold);
         int percent;
         if(swipeAxis==1){
             android.view.WindowManager.LayoutParams window=app.getWindow().getAttributes();
-            window.screenBrightness=Math.max(.02f,Math.min(1f,startBrightness+delta));
-            app.getWindow().setAttributes(window);
-            percent=Math.round(100*window.screenBrightness);
+            float brightness=Math.max(.02f,Math.min(1f,startBrightness+delta));
+            if(Math.abs(window.screenBrightness-brightness)>.002f){
+                window.screenBrightness=brightness;
+                app.getWindow().setAttributes(window);
+            }
+            percent=Math.round(100*brightness);
         }else{
             android.media.AudioManager audio=(android.media.AudioManager)app.getSystemService(Context.AUDIO_SERVICE);
             int max=audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
             int volume=Math.max(0,Math.min(max,startVolume+Math.round(delta*max)));
-            audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC,volume,0);
-            percent=100*volume/Math.max(1,max);
+            if(volume!=lastVolume){
+                audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC,volume,0);
+                lastVolume=volume;
+            }
+            percent=Math.round(100f*volume/Math.max(1,max));
         }
         gestureBadge.setText((swipeAxis==1?"亮度 ":"音量 ")+percent+"%");
         gestureBadge.setVisibility(VISIBLE);
@@ -1107,6 +1131,7 @@ final class PlayerPage extends LinearLayout {
         } else {
             episodeBox.setVisibility(GONE);
             episodeBarBtn.setVisibility(GONE);
+            nextPlaybackBtn.setVisibility(GONE);
         }
     }
 
@@ -1119,6 +1144,11 @@ final class PlayerPage extends LinearLayout {
         t.setBackground(pill(0xff26282e, aDp(6)));
         t.setOnClickListener(click);
         return t;
+    }
+
+    boolean canSkipEpisode(int direction){
+        int target=currentEpisodeIndex+direction;
+        return episodes.size()>1 && target>=0 && target<episodes.size();
     }
 
     void switchEpisodeByIndex(int idx) {
@@ -1143,7 +1173,11 @@ final class PlayerPage extends LinearLayout {
         episodeHeaderTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         episodeBarBtn.setText("选集 " + (currentEpisodeIndex + 1) + "/" + total);
         prevEpBtn.setAlpha(currentEpisodeIndex > 0 ? 1.0f : 0.35f);
-        nextEpBtn.setAlpha(currentEpisodeIndex < total - 1 ? 1.0f : 0.35f);
+        boolean next=canSkipEpisode(1);
+        nextEpBtn.setAlpha(next?1f:.35f);
+        nextPlaybackBtn.setVisibility(total>1?VISIBLE:GONE);
+        nextPlaybackBtn.setEnabled(next);
+        nextPlaybackBtn.setAlpha(next?1f:.42f);
         for (int i = 0; i < episodeRow.getChildCount(); i++) {
             LinearLayout card = (LinearLayout) episodeRow.getChildAt(i);
             boolean active = i == currentEpisodeIndex;

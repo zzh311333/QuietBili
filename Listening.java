@@ -14,7 +14,8 @@ final class Listening extends LinearLayout {
     final PlayerPage p;
     final Main a;
     final ImageView cover;
-    final TextView title,by,play,position,total,rate,clock,caption,empty,follow,episode,status;
+    final TextView title,by,position,total,rate,clock,caption,empty,follow,episode,status,previousEpisode,nextEpisode;
+    final ImageButton play;
     final LinearLayout body,controls;
     final FrameLayout stage;
     final ScrollView controlScroll;
@@ -154,13 +155,24 @@ final class Listening extends LinearLayout {
         times.addView(total);
         controls.addView(times,-1,dp(18));
         LinearLayout transport=row();
+        previousEpisode=episodeControl("上一集",R.drawable.control_previous,-1);
+        transport.addView(previousEpisode,dp(50),dp(48));
         transport.addView(button("−15 秒",v->p.seekTo(Math.max(0,p.getCurrentPosMs()-15000))),new LayoutParams(0,-1,1));
-        play=button("",v->p.togglePlayPause());
-        play.setBackground(a.pill(a.accent()));
-        play.setTextColor(0xff092036);
-        play.setTextSize(22);
+        play=new ImageButton(a);
+        play.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        play.setPadding(dp(16),dp(16),dp(16),dp(16));
+        play.setImageTintList(android.content.res.ColorStateList.valueOf(0xffe8f5ff));
+        GradientDrawable face=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            new int[]{0xff344f6e,0xff243a55});
+        face.setShape(GradientDrawable.OVAL);
+        face.setStroke(dp(1),0xff597898);
+        play.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x48a9d9ff),face,null));
+        play.setOnClickListener(v->p.togglePlayPause());
+        paintTransport();
         transport.addView(play,dp(56),dp(56));
         transport.addView(button("+15 秒",v->p.seekTo(Math.min(p.durationMs,p.getCurrentPosMs()+15000))),new LayoutParams(0,-1,1));
+        nextEpisode=episodeControl("下一集",R.drawable.control_next,1);
+        transport.addView(nextEpisode,dp(50),dp(48));
         controls.addView(transport,-1,dp(74));
         LinearLayout tools=row();
         caption=button("字幕",v->p.showSubtitleDialog());
@@ -189,6 +201,31 @@ final class Listening extends LinearLayout {
     private TextView button(String s,OnClickListener click){
         TextView t=label(s,15,WHITE);t.setOnClickListener(click);return t;
     }
+    private TextView episodeControl(String label,int icon,int direction){
+        TextView control=button(label,v->p.switchEpisodeByIndex(p.currentEpisodeIndex+direction));
+        control.setTextSize(11);
+        control.setCompoundDrawablesWithIntrinsicBounds(0,icon,0,0);
+        control.setCompoundDrawablePadding(dp(2));
+        control.setPadding(0,dp(5),0,dp(5));
+        control.setBackground(JingliDialog.ripple(a,0x18c3deff,12));
+        return control;
+    }
+
+    private void updateEpisodeControl(TextView control,int direction){
+        boolean enabled=p.canSkipEpisode(direction);
+        control.setVisibility(p.episodes.size()>1?VISIBLE:GONE);
+        control.setEnabled(enabled);
+        control.setAlpha(enabled?1f:.42f);
+    }
+
+    private void paintTransport(){
+        int icon=p.userWantsPlay?R.drawable.control_pause:R.drawable.control_play;
+        if(Integer.valueOf(icon).equals(play.getTag()))return;
+        play.setTag(icon);
+        play.setImageResource(icon);
+        play.setContentDescription(p.userWantsPlay?"暂停":"播放");
+    }
+
     private void arrange(boolean landscape){
         wide=landscape;
         body.setOrientation(wide?HORIZONTAL:VERTICAL);
@@ -226,17 +263,9 @@ final class Listening extends LinearLayout {
         rate.setText(PlayerPage.formatSpeed(p.playbackSpeed).replace("x","×"));
         caption.setText(p.activeSubtitleTrack==null?"字幕":"字幕 · 开");
         caption.setTextColor(p.activeSubtitleTrack==null?WHITE:SKY);
-        int icon=p.userWantsPlay?R.drawable.control_pause:R.drawable.control_play;
-        if(!Integer.valueOf(icon).equals(play.getTag())){
-            play.setTag(icon);
-            android.graphics.drawable.Drawable glyph=a.getDrawable(icon).mutate();
-            glyph.setTint(0xff092036);
-            glyph.setBounds(0,0,dp(20),dp(20));
-            // A one-character spacer centers the compound icon in this circular button.
-            play.setText("​");
-            play.setCompoundDrawables(null,glyph,null,null);
-        }
-        play.setContentDescription(p.userWantsPlay?"暂停":"播放");
+        paintTransport();
+        updateEpisodeControl(previousEpisode,-1);
+        updateEpisodeControl(nextEpisode,1);
         if(data!=p.subtitleCues){
             data=p.subtitleCues;
             starts=new double[data.size()];
