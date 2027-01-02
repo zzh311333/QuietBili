@@ -26,6 +26,6 @@ if (!(Test-Path build/sign.jks)){
  [guid]::NewGuid().ToString() | Set-Content build/sign.pass
  & "$jdk\keytool.exe" -genkeypair -alias local -keystore build/sign.jks -storepass:file build/sign.pass -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=QuietBili Local"
 }
-& "$jdk\java.exe" -jar "$bt/lib/apksigner.jar" sign --ks build/sign.jks --ks-pass file:build/sign.pass --out JingLi-2.9.apk build/aligned.apk
-& "$jdk\java.exe" -jar "$bt/lib/apksigner.jar" verify --verbose JingLi-2.9.apk
-& "$bt\aapt2.exe" dump badging JingLi-2.9.apk | Select-Object -First 12
+& "$jdk\java.exe" -jar "$bt/lib/apksigner.jar" sign --ks build/sign.jks --ks-pass file:build/sign.pass --out JingLi-2.9.1.apk build/aligned.apk
+& "$jdk\java.exe" -jar "$bt/lib/apksigner.jar" verify --verbose JingLi-2.9.1.apk
+& "$bt\aapt2.exe" dump badging JingLi-2.9.1.apk | Select-Object -First 12

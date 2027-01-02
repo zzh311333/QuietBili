@@ -161,7 +161,7 @@ final class PlayerPage extends LinearLayout {
     final long requestedCid;
     JSONObject videoInfo;
     BiliApi.StreamBundle activeStream;
-    private boolean enteringPip;
+    private boolean enteringPip,pipSeekTools;
     boolean inPip, caching;
     private int pipAspect=1778;
     private final FrameLayout playerChrome;
@@ -838,11 +838,57 @@ final class PlayerPage extends LinearLayout {
 
     private android.app.PictureInPictureParams.Builder pictureParams(){
         List<android.app.RemoteAction> actions=new ArrayList<>();
-        actions.add(pictureAction(Main.PIP_TOGGLE,47,
-            userWantsPlay?R.drawable.control_pause:R.drawable.control_play,userWantsPlay?"暂停":"播放"));
-        if(canSkipEpisode(1))actions.add(pictureAction(Main.PIP_NEXT,48,R.drawable.control_next,"下一集"));
+        for(PlaybackPolicy.PipAction item:PlaybackPolicy.pipActions(
+            app.getMaxNumPictureInPictureActions(),canSkipEpisode(1),pipSeekTools)){
+            switch(item){
+                case PLAY_PAUSE:
+                    actions.add(pictureAction(Main.PIP_TOGGLE,47,
+                        userWantsPlay?R.drawable.control_pause:R.drawable.control_play,userWantsPlay?"暂停":"播放"));
+                    break;
+                case NEXT:
+                    actions.add(pictureAction(Main.PIP_NEXT,48,R.drawable.control_next,"下一集"));
+                    break;
+                case BACK_TEN:
+                    actions.add(pictureSeekAction(false));
+                    break;
+                case FORWARD_TEN:
+                    actions.add(pictureSeekAction(true));
+                    break;
+                case MENU:
+                    actions.add(pictureAction(Main.PIP_MENU,51,
+                        pipSeekTools?R.drawable.control_playback_tools:R.drawable.control_seek_tools,
+                        pipSeekTools?"播放控制":"快进／快退"));
+                    break;
+            }
+        }
         return new android.app.PictureInPictureParams.Builder()
             .setAspectRatio(new android.util.Rational(pipAspect,1000)).setActions(actions);
+    }
+
+    private boolean canSeekInPicture(){
+        return engine!=null&&prepared&&durationMs>0&&engine.isCurrentMediaItemSeekable();
+    }
+
+    private android.app.RemoteAction pictureSeekAction(boolean forward){
+        android.app.RemoteAction action=forward
+            ?pictureAction(Main.PIP_FORWARD_TEN,50,R.drawable.control_forward_ten,"前进 10 秒")
+            :pictureAction(Main.PIP_BACK_TEN,49,R.drawable.control_back_ten,"后退 10 秒");
+        action.setEnabled(canSeekInPicture());
+        return action;
+    }
+
+    void togglePictureTools(){
+        if(released||!inPip)return;
+        pipSeekTools=!pipSeekTools;
+        updatePipActions();
+    }
+
+    void seekInPicture(int offset){
+        if(released||!inPip||!canSeekInPicture())return;
+        int target=PlaybackPolicy.skipPosition(getCurrentPosMs(),durationMs,offset);
+        seekTo(target);
+        pipProgress.setProgress(PlaybackPolicy.progressLevel(target,durationMs));
+        if(pipSeekTools&&app.getMaxNumPictureInPictureActions()==2)togglePictureTools();
     }
 
     private void updatePipActions(){
@@ -868,6 +914,7 @@ final class PlayerPage extends LinearLayout {
         boolean changed=pipLayout()!=active;
         inPip=active;
         enteringPip=false;
+        if(!active)pipSeekTools=false;
         if(changed)showPictureLayout();
         if(active){
             updatePipActions();

@@ -18,6 +18,28 @@ final class PlaybackPolicy {
         return duration<=0?0:(int)Math.max(0,Math.min(10000,10000L*position/duration));
     }
 
+    enum PipAction { PLAY_PAUSE, NEXT, BACK_TEN, FORWARD_TEN, MENU }
+
+    static PipAction[] pipActions(int limit,boolean hasNext,boolean seeking){
+        if(limit>=4&&hasNext){
+            return new PipAction[]{PipAction.BACK_TEN,PipAction.PLAY_PAUSE,PipAction.FORWARD_TEN,PipAction.NEXT};
+        }
+        if(limit>=3){
+            if(!hasNext)return new PipAction[]{PipAction.BACK_TEN,PipAction.PLAY_PAUSE,PipAction.FORWARD_TEN};
+            if(seeking)return new PipAction[]{PipAction.BACK_TEN,PipAction.FORWARD_TEN,PipAction.MENU};
+            return new PipAction[]{PipAction.PLAY_PAUSE,PipAction.NEXT,PipAction.MENU};
+        }
+        if(limit==2){
+            if(seeking)return new PipAction[]{PipAction.BACK_TEN,PipAction.FORWARD_TEN};
+            return new PipAction[]{PipAction.PLAY_PAUSE,PipAction.MENU};
+        }
+        return limit==1?new PipAction[]{PipAction.PLAY_PAUSE}:new PipAction[0];
+    }
+
+    static int skipPosition(int position,int duration,int offset){
+        return (int)Math.max(0,Math.min(Math.max(0,duration),(long)position+offset));
+    }
+
     static int resume(int position, int duration) {
         return position < 0 || (duration > 0 && position >= duration) ? 0 : position;
     }

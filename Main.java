@@ -24,13 +24,20 @@ public class Main extends Activity {
     boolean pipClosing;
     static final String PIP_TOGGLE="local.quiet.bili.PIP_TOGGLE";
     static final String PIP_NEXT="local.quiet.bili.PIP_NEXT";
+    static final String PIP_BACK_TEN="local.quiet.bili.PIP_BACK_TEN";
+    static final String PIP_FORWARD_TEN="local.quiet.bili.PIP_FORWARD_TEN";
+    static final String PIP_MENU="local.quiet.bili.PIP_MENU";
     private final android.content.BroadcastReceiver pipCommands=new android.content.BroadcastReceiver(){
         @Override public void onReceive(android.content.Context context,Intent intent){
             PlayerPage player=playerPage;
             if(player==null||!isInPictureInPictureMode())return;
-            if(PIP_TOGGLE.equals(intent.getAction()))player.togglePlayPause();
-            if(PIP_NEXT.equals(intent.getAction())&&player.canSkipEpisode(1))
+            String action=intent.getAction();
+            if(PIP_TOGGLE.equals(action))player.togglePlayPause();
+            else if(PIP_NEXT.equals(action)&&player.canSkipEpisode(1))
                 player.switchEpisodeByIndex(player.currentEpisodeIndex+1);
+            else if(PIP_BACK_TEN.equals(action))player.seekInPicture(-10000);
+            else if(PIP_FORWARD_TEN.equals(action))player.seekInPicture(10000);
+            else if(PIP_MENU.equals(action))player.togglePictureTools();
         }
     };
     java.util.List<org.json.JSONObject> watchQueue=java.util.Collections.emptyList();
@@ -303,6 +310,9 @@ public class Main extends Activity {
         super.onCreate(b);
         android.content.IntentFilter pipFilter=new android.content.IntentFilter(PIP_TOGGLE);
         pipFilter.addAction(PIP_NEXT);
+        pipFilter.addAction(PIP_BACK_TEN);
+        pipFilter.addAction(PIP_FORWARD_TEN);
+        pipFilter.addAction(PIP_MENU);
         if(android.os.Build.VERSION.SDK_INT>=33)registerReceiver(pipCommands,pipFilter,RECEIVER_NOT_EXPORTED);
         else registerReceiver(pipCommands,pipFilter,PIP_TOGGLE,null);
         records = new LocalRecords(this);
